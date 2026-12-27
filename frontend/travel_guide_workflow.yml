@@ -1,0 +1,158 @@
+app:
+  description: '旅游地点查询助手 - 用户输入地点名称，获取该地点的详细介绍、热门景点、门票价格、交通信息、住宿推荐等旅游资讯'
+  icon: 🌍
+  icon_background: '#E8F5E9'
+  mode: advanced-chat
+  name: 旅游地点查询助手
+  use_icon_as_answer_icon: false
+
+dependencies: []
+
+kind: app
+version: 0.3.0
+
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features:
+    file_upload:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    text_to_speech:
+      enabled: false
+  graph:
+    edges:
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: start
+          targetType: llm
+        id: start-source-llm_generate-target
+        source: start
+        sourceHandle: source
+        target: llm_generate
+        targetHandle: target
+        type: custom
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: llm
+          targetType: answer
+        id: llm_generate-source-answer-target
+        source: llm_generate
+        sourceHandle: source
+        target: answer
+        targetHandle: target
+        type: custom
+        zIndex: 0
+    nodes:
+      - data:
+          answer: |
+            # 🌍 {{#llm_generate.location_name#}} 旅游指南
+
+            ## 📖 地点简介
+            {{#llm_generate.introduction#}}
+
+            ---
+
+            ## 🎯 热门景点
+
+            {{#llm_generate.attractions#}}
+
+            ---
+
+            ## 💰 费用参考
+
+            {{#llm_generate.pricing#}}
+
+            ---
+
+            ## 🚗 交通指南
+
+            {{#llm_generate.transportation#}}
+
+            ---
+
+            ## 🏨 住宿推荐
+
+            {{#llm_generate.accommodation#}}
+
+            ---
+
+            ## 🍜 当地美食
+
+            {{#llm_generate.food#}}
+
+            ---
+
+            ## 💡 旅行小贴士
+
+            {{#llm_generate.tips#}}
+        title: 输出结果
+        type: answer
+        variables: []
+      - data:
+          context:
+            enabled: false
+            variable_selector: []
+          model:
+            completion_params:
+              temperature: 0.7
+              max_tokens: 4000
+            mode: chat
+            name: gpt-4o
+            provider: openai
+          prompt_template:
+          - id: '1747991890414'
+            role: system
+            text: |
+              你是一个专业的旅游顾问助手。请根据用户提供的地点名称，生成详细的旅游信息。
+
+              请严格按照以下JSON格式输出（不要使用markdown代码块）:
+              {
+                "location_name": "地点名称",
+                "introduction": "地点的简短介绍（2-3句话）",
+                "attractions": "热门景点列表，包含景点名称和简短描述",
+                "pricing": "门票价格和预算参考",
+                "transportation": "如何到达该地点的交通方式",
+                "accommodation": "推荐住宿区域和价格范围",
+                "food": "当地特色美食推荐",
+                "tips": "旅行小贴士和注意事项"
+              }
+
+              如果不确定某个信息，请提供一般性建议，不要编造具体数据。
+          - id: '1747991890415'
+            role: user
+            text: |
+              请为我介绍 {{#start.location#}} 这个旅游地点的详细信息。
+          title: 生成旅游信息
+          type: llm
+          vision:
+            enabled: false
+        id: llm_generate
+        position:
+          x: 400
+          y: 300
+        type: custom
+        width: 244
+        height: 90
+      - data:
+          desc: ''
+          title: 开始
+          type: start
+          variables:
+          - label: 请输入您想查询的旅游地点
+            max_length: 100
+            options: []
+            required: true
+            type: text-input
+            variable: location
+        id: start
+        position:
+          x: 100
+          y: 300
+        type: custom
+        width: 244
+        height: 90

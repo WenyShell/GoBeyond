@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750" role="img" aria-label="GoBeyond 风景占位图">
+  <defs>
+    <linearGradient id="sky" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f766e" />
+      <stop offset="52%" stop-color="#115e59" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="glow" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#f97316" stop-opacity="0.2" />
+    </linearGradient>
+    <linearGradient id="ridgeBack" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#134e4a" stop-opacity="0.88" />
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.95" />
+    </linearGradient>
+    <linearGradient id="ridgeFront" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0d9488" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.98" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="750" fill="url(#sky)" />
+  <circle cx="880" cy="190" r="88" fill="url(#glow)" />
+  <circle cx="880" cy="190" r="140" fill="#fde68a" fill-opacity="0.1" />
+  <g fill="#ffffff" fill-opacity="0.12">
+    <ellipse cx="260" cy="170" rx="110" ry="26" />
+    <ellipse cx="330" cy="160" rx="75" ry="20" />
+    <ellipse cx="640" cy="120" rx="95" ry="22" />
+  </g>
+  <path d="M0 530 L220 350 L430 470 L690 290 L940 450 L1200 330 L1200 750 L0 750 Z" fill="url(#ridgeBack)" />
+  <path d="M0 600 L190 470 L420 565 L740 410 L1010 545 L1200 455 L1200 750 L0 750 Z" fill="url(#ridgeFront)" />
+  <g fill="#f8fafc" font-family="'PingFang SC', 'Helvetica Neue', Arial, sans-serif" text-anchor="middle">
+    <text x="600" y="640" font-size="34" font-weight="600" letter-spacing="6" opacity="0.92">GOBEYOND · 去远方</text>
+    <text x="600" y="682" font-size="18" letter-spacing="2" opacity="0.7">探索山海 · 发现更美的世界</text>
+  </g>
+</svg>

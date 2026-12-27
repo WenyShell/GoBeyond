@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GoBeyond-去远方</title>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: 'Arial', sans-serif;
+      line-height: 1.6;
+      color: #333;
+    }
+    
+    .header {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 1rem 0;
+      position: fixed;
+      width: 100%;
+      top: 0;
+      z-index: 1000;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+    }
+    
+    .nav-container {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 2rem;
+    }
+    
+    .logo {
+      font-size: 1.8rem;
+      font-weight: bold;
+    }
+    
+    .nav-menu {
+      display: flex;
+      list-style: none;
+      gap: 2rem;
+    }
+    
+    .nav-menu a {
+      color: white;
+      text-decoration: none;
+      transition: opacity 0.3s;
+    }
+    
+    .nav-menu a:hover {
+      opacity: 0.8;
+    }
+    
+    .hero {
+      margin-top: 80px;
+      height: 600px;
+      background: linear-gradient(rgba(0,0,0,0.4), rgba(0,0,0,0.4)), 
+                  url('https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=1200&h=600&fit=crop');
+      background-size: cover;
+      background-position: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      color: white;
+    }
+    
+    .hero-content h1 {
+      font-size: 3.5rem;
+      margin-bottom: 1rem;
+      text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+    }
+    
+    .hero-content p {
+      font-size: 1.2rem;
+      margin-bottom: 2rem;
+      text-shadow: 1px 1px 2px rgba(0,0,0,0.5);
+    }
+    
+    .cta-button {
+      background: #ff6b6b;
+      color: white;
+      padding: 12px 30px;
+      border: none;
+      border-radius: 25px;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: transform 0.3s, box-shadow 0.3s;
+    }
+    
+    .cta-button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 5px 15px rgba(255,107,107,0.4);
+    }
+    
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 2rem;
+    }
+    
+    .section {
+      padding: 80px 0;
+    }
+    
+    .section-title {
+      text-align: center;
+      font-size: 2.5rem;
+      margin-bottom: 3rem;
+      color: #333;
+    }
+    
+    .destinations {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 2rem;
+      margin-bottom: 4rem;
+    }
+    
+    .destination-card {
+      border-radius: 15px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+      transition: transform 0.3s, box-shadow 0.3s;
+      cursor: pointer;
+    }
+    
+    .destination-card:hover {
+      transform: translateY(-10px);
+      box-shadow: 0 20px 40px rgba(0,0,0,0.15);
+    }
+    
+    .destination-image {
+      width: 100%;
+      height: 200px;
+      background-size: cover;
+      background-position: center;
+    }
+    
+    .destination-info {
+      padding: 1.5rem;
+      background: white;
+    }
+    
+    .destination-title {
+      font-size: 1.3rem;
+      margin-bottom: 0.5rem;
+      color: #333;
+    }
+    
+    .destination-description {
+      color: #666;
+      margin-bottom: 1rem;
+    }
+    
+    .destination-price {
+      font-size: 1.2rem;
+      font-weight: bold;
+      color: #ff6b6b;
+    }
+    
+    .tours {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+      gap: 2rem;
+    }
+    
+    .tour-card {
+      background: white;
+      border-radius: 15px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+      transition: transform 0.3s;
+    }
+    
+    .tour-card:hover {
+      transform: translateY(-5px);
+    }
+    
+    .tour-image {
+      width: 100%;
+      height: 250px;
+      background-size: cover;
+      background-position: center;
+    }
+    
+    .tour-content {
+      padding: 1.5rem;
+    }
+    
+    .tour-title {
+      font-size: 1.4rem;
+      margin-bottom: 1rem;
+      color: #333;
+    }
+    
+    .tour-details {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 1rem;
+      color: #666;
+    }
+    
+    .tour-price {
+      font-size: 1.3rem;
+      font-weight: bold;
+      color: #ff6b6b;
+    }
+    
+    .footer {
+      background: #2c3e50;
+      color: white;
+      padding: 3rem 0 1rem;
+      margin-top: 80px;
+    }
+    
+    .footer-content {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 2rem;
+      margin-bottom: 2rem;
+    }
+    
+    .footer-section h3 {
+      margin-bottom: 1rem;
+    }
+    
+    .footer-section ul {
+      list-style: none;
+    }
+    
+    .footer-section ul li {
+      margin-bottom: 0.5rem;
+    }
+    
+    .footer-section a {
+      color: #bdc3c7;
+      text-decoration: none;
+      transition: color 0.3s;
+    }
+    
+    .footer-section a:hover {
+      color: white;
+    }
+    
+    .footer-bottom {
+      text-align: center;
+      padding-top: 2rem;
+      border-top: 1px solid #34495e;
+      color: #bdc3c7;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header class="header">
+      <div class="nav-container">
+        <div class="logo">GoBeyond-去远方</div>
+        <nav>
+          <ul class="nav-menu">
+            <li><a href="#home">首页</a></li>
+            <li><a href="#destinations">目的地</a></li>
+            <li><a href="#tours">旅游产品</a></li>
+            <li><a href="#about">关于我们</a></li>
+            <li><a href="#contact">联系方式</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <section class="hero" id="home">
+      <div class="hero-content">
+        <h1>探索世界，发现美好</h1>
+        <p>与我们一起开启难忘的旅程，体验不一样的风土人情</p>
+        <button class="cta-button" @click="scrollToDestinations">立即探索</button>
+      </div>
+    </section>
+
+    <section class="section" id="destinations">
+      <div class="container">
+        <h2 class="section-title">热门目的地</h2>
+        <div class="destinations">
+          <div v-for="destination in destinations" :key="destination.id" class="destination-card">
+            <div class="destination-image" :style="{backgroundImage: `url(${destination.image})`}"></div>
+            <div class="destination-info">
+              <h3 class="destination-title">{{destination.name}}</h3>
+              <p class="destination-description">{{destination.description}}</p>
+              <div class="destination-price">¥{{destination.price}}起</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="tours" style="background: #f8f9fa;">
+      <div class="container">
+        <h2 class="section-title">精选旅游产品</h2>
+        <div class="tours">
+          <div v-for="tour in tours" :key="tour.id" class="tour-card">
+            <div class="tour-image" :style="{backgroundImage: `url(${tour.image})`}"></div>
+            <div class="tour-content">
+              <h3 class="tour-title">{{tour.title}}</h3>
+              <div class="tour-details">
+                <span><i class="fas fa-calendar"></i> {{tour.duration}}</span>
+                <span><i class="fas fa-users"></i> {{tour.groupSize}}人</span>
+              </div>
+              <p class="tour-description">{{tour.description}}</p>
+              <div class="tour-price">¥{{tour.price}}起</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div class="container">
+        <div class="footer-content">
+          <div class="footer-section">
+            <h3>关于我们</h3>
+            <p>GoBeyond-去远方是一家专业的旅游服务机构，致力于为客户提供最优质的旅游体验。</p>
+          </div>
+          <div class="footer-section">
+            <h3>快速链接</h3>
+            <ul>
+              <li><a href="#home">首页</a></li>
+              <li><a href="#destinations">目的地</a></li>
+              <li><a href="#tours">旅游产品</a></li>
+              <li><a href="#about">关于我们</a></li>
+            </ul>
+          </div>
+          <div class="footer-section">
+            <h3>联系方式</h3>
+            <ul>
+              <li><i class="fas fa-phone"></i> 400-123-4567</li>
+              <li><i class="fas fa-envelope"></i> info@gobeyond.com</li>
+              <li><i class="fas fa-map-marker-alt"></i> 北京市朝阳区xxx街道</li>
+            </ul>
+          </div>
+        </div>
+        <div class="footer-bottom">
+          <p>&copy; 2024 GoBeyond-去远方. 保留所有权利.</p>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const { createApp } = Vue;
+
+    createApp({
+      data() {
+        return {
+          destinations: [
+            {
+              id: 1,
+              name: '三亚',
+              description: '热带天堂，碧海蓝天',
+              price: 2999,
+              image: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=400&h=300&fit=crop'
+            },
+            {
+              id: 2,
+              name: '张家界',
+              description: '奇峰异石，自然奇观',
+              price: 3599,
+              image: 'https://images.unsplash.com/photo-1547036967-23d11aacaee0?w=400&h=300&fit=crop'
+            },
+            {
+              id: 3,
+              name: '九寨沟',
+              description: '人间仙境，五彩斑斓',
+              price: 4299,
+              image: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=400&h=300&fit=crop'
+            },
+            {
+              id: 4,
+              name: '桂林',
+              description: '山水甲天下，诗画江南',
+              price: 2799,
+              image: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=400&h=300&fit=crop'
+            },
+            {
+              id: 5,
+              name: '丽江',
+              description: '古城风情，纳西文化',
+              price: 3399,
+              image: 'https://images.unsplash.com/photo-1547036967-23d11aacaee0?w=400&h=300&fit=crop'
+            },
+            {
+              id: 6,
+              name: '西藏',
+              description: '雪域高原，神秘圣地',
+              price: 5999,
+              image: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=400&h=300&fit=crop'
+            }
+          ],
+          tours: [
+            {
+              id: 1,
+              title: '三亚5日游',
+              description: '享受阳光沙滩，体验热带风情',
+              duration: '5天4晚',
+              groupSize: '25',
+              price: 2999,
+              image: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=400&h=300&fit=crop'
+            },
+            {
+              id: 2,
+              title: '张家界7日游',
+              description: '探索奇峰异石，感受自然魅力',
+              duration: '7天6晚',
+              groupSize: '20',
+              price: 4599,
+              image: 'https://images.unsplash.com/photo-1547036967-23d11aacaee0?w=400&h=300&fit=crop'
+            },
+            {
+              id: 3,
+              title: '九寨沟4日游',
+              description: '观赏五彩池，体验人间仙境',
+              duration: '4天3晚',
+              groupSize: '15',
+              price: 3899,
+              image: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=400&h=300&fit=crop'
+            },
+            {
+              id: 4,
+              title: '桂林山水5日游',
+              description: '漓江泛舟，阳朔西街',
+              duration: '5天4晚',
+              groupSize: '18',
+              price: 3299,
+              image: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=400&h=300&fit=crop'
+            }
+          ]
+        }
+      },
+      methods: {
+        scrollToDestinations() {
+          document.getElementById('destinations').scrollIntoView({ 
+            behavior: 'smooth' 
+          });
+        }
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>

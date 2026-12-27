@@ -1,0 +1,10 @@
+<svg width="1920" height="600" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs>
+    <linearGradient id="overlay3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:rgba(0,0,0,0.3);stop-opacity:1" />
+      <stop offset="100%" style="stop-color:rgba(0,0,0,0.6);stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <image xlink:href="https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?w=1920&q=85" width="1920" height="600" preserveAspectRatio="xMidYMid slice"/>
+  <rect width="1920" height="600" fill="url(#overlay3)"/>
+</svg>
