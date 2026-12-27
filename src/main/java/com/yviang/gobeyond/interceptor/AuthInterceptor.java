@@ -194,20 +194,15 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
     }
 
     /**
-     * 判断是否为 AI 助理可选鉴权端点（注意：confirm-order / confirm-inquiry 不在此列，受严格鉴权保护）。
+     * 判断是否为 AI 助理可选鉴权端点。
+     *
+     * <p>仅对话入口与匿名访客会话清理在此列；{@code /api/ai/config*} 四个配置管理端点与
+     * {@code confirm-order / confirm-inquiry} 均走严格鉴权（401），配置写操作另由控制器校验管理员角色（403）。</p>
      */
     private boolean isOptionalAuthAiEndpoint(String method, String path) {
         if ("POST".equalsIgnoreCase(method)) {
             return "/api/ai/chat".equals(path)
-                    || "/api/ai/chat/stream".equals(path)
-                    || "/api/ai/config/test".equals(path)
-                    || "/api/ai/config/reset".equals(path);
-        }
-        if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) {
-            return "/api/ai/config".equals(path);
-        }
-        if ("PUT".equalsIgnoreCase(method)) {
-            return "/api/ai/config".equals(path);
+                    || "/api/ai/chat/stream".equals(path);
         }
         if ("DELETE".equalsIgnoreCase(method)) {
             return path.startsWith("/api/ai/sessions/") && path.length() > "/api/ai/sessions/".length();

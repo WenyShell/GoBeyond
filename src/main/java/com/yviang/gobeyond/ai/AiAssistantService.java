@@ -1,5 +1,7 @@
 package com.yviang.gobeyond.ai;
 
+import com.yviang.gobeyond.ai.AiSessionMemory.Conversation;
+import com.yviang.gobeyond.ai.AiSessionMemory.Owner;
 import com.yviang.gobeyond.ai.dto.AiActionConfirmResponse;
 import com.yviang.gobeyond.ai.dto.AiCard;
 import com.yviang.gobeyond.ai.dto.AiChatRequest;
@@ -74,7 +76,7 @@ public class AiAssistantService {
     private static final long SSE_TIMEOUT_MS = 120_000L;
 
     private static final String FALLBACK_FOOTER =
-            "\n\n> 当前使用本地数据引擎，在右上角配置外部大模型 API Key 后即可开启 Spring AI 深度推理。";
+            "\n\n> 当前使用本地数据引擎。管理员配置外部大模型后即可开启 Spring AI 深度推理。";
 
     /**
      * 系统提示词：约束 10 大工具路由优先级、真实数据边界、防幻觉与去 AI 味编辑部口吻。
@@ -143,34 +145,51 @@ public class AiAssistantService {
      * @throws BadRequestException 当消息为空白串时抛出
      */
     public AiChatResponse chat(AiChatRequest request) {
-        return chat(request, null);
+        return chat(request, (String) null);
     }
 
     /**
-     * 核心同步对话入口，自动按 API Key 状态分发至 Spring AI 或本地降级引擎，并在 {@code finally} 彻底清理工具上下文。
+     * 兼容以匿名访客标识直接调用服务层的同步对话入口。
      *
      * @param request   对话请求体（含 {@code sessionId} 与 {@code message}）
      * @param visitorId 请求头 {@code X-Visitor-Id} 透传的匿名访客标识（可选）
      * @return 对话响应体（含回复正文、工具轨迹、富卡片、动态追问与站内直达链接）
-     * @throws BadRequestException 当请求对象为空或消息内容为空白串时抛出
      */
     public AiChatResponse chat(AiChatRequest request, String visitorId) {
-        if (request == null || request.getMessage() == null || request.getMessage().trim().isEmpty()) {
+        return chat(request, ownerFor(visitorId), visitorId);
+    }
+
+    /**
+     * 核心同步对话入口，按会话归属校验权限并自动分发至 Spring AI 或本地降级引擎，并在 {@code finally} 彻底清理工具上下文。
+     *
+     * @param request 对话请求体（含 {@code sessionId} 与 {@code message}）
+     * @param owner   当前登录用户或 Servlet 匿名会话决定的会话归属
+     * @return 对话响应体（含回复正文、工具轨迹、富卡片、动态追问与站内直达链接）
+     * @throws BadRequestException 当请求对象为空或消息内容为空白串时抛出
+     */
+    public AiChatResponse chat(AiChatRequest request, Owner owner) {
+        return chat(request, owner, null);
+    }
+
+    /**
+     * 同步对话入口：同时透传会话归属与 {@code X-Visitor-Id} 匿名访客画像标识。
+     */
+    public AiChatResponse chat(AiChatRequest request, Owner owner, String visitorId) {
+        String userMessage = messageText(request);
+        if (userMessage.isEmpty()) {
             throw new BadRequestException("对话消息不能为空");
         }
-        String userMessage = request.getMessage().trim();
-        String sessionId = (request.getSessionId() != null && !request.getSessionId().trim().isEmpty())
-                ? request.getSessionId().trim()
-                : UUID.randomUUID().toString();
+        String sessionId = sessionId(request);
+        Conversation conversation = aiSessionMemory.open(sessionId, owner);
 
         EffectiveAiConfig config = aiConfigService.getEffectiveConfig();
 
-        AiToolContext.init(null, visitorId);
+        AiToolContext.init(null, visitorId, config);
         try {
             if (!config.hasApiKey()) {
-                return handleLocalFallback(sessionId, userMessage, config);
+                return handleLocalFallback(sessionId, userMessage, conversation);
             }
-            return handleSpringAiChat(sessionId, userMessage, config);
+            return handleSpringAiChat(sessionId, userMessage, conversation, config);
         } finally {
             // 无论成功或异常均必须释放 ThreadLocal，避免 Tomcat 线程复用引发上下文污染
             AiToolContext.clear();
@@ -185,7 +204,19 @@ public class AiAssistantService {
      * @return 异步事件流发射器
      */
     public SseEmitter chatStream(AiChatRequest request, User currentUser) {
-        return chatStream(request, currentUser, null);
+        return chatStream(request, currentUser, (String) null);
+    }
+
+    /**
+     * 兼容以匿名访客标识直接调用服务层的流式对话入口。
+     *
+     * @param request     对话请求体
+     * @param currentUser Servlet 线程捕获的当前登录用户（匿名时为 {@code null}）
+     * @param visitorId   请求头 {@code X-Visitor-Id} 透传的匿名访客标识（可选）
+     * @return 异步事件流发射器
+     */
+    public SseEmitter chatStream(AiChatRequest request, User currentUser, String visitorId) {
+        return chatStream(request, currentUser, ownerFor(visitorId), visitorId);
     }
 
     /**
@@ -200,10 +231,20 @@ public class AiAssistantService {
      *
      * @param request     对话请求体
      * @param currentUser Servlet 线程捕获的当前登录用户（匿名时为 {@code null}）
-     * @param visitorId   请求头 {@code X-Visitor-Id} 透传的匿名访客标识（可选）
+     * @param owner       当前登录用户或 Servlet 匿名会话决定的会话归属
      * @return 异步事件流发射器
      */
-    public SseEmitter chatStream(AiChatRequest request, User currentUser, String visitorId) {
+    public SseEmitter chatStream(AiChatRequest request, User currentUser, Owner owner) {
+        return chatStream(request, currentUser, owner, null);
+    }
+
+    /**
+     * SSE 流式对话入口：同时透传会话归属与 {@code X-Visitor-Id} 匿名访客画像标识。
+     */
+    public SseEmitter chatStream(AiChatRequest request, User currentUser, Owner owner, String visitorId) {
+        String userMessage = messageText(request);
+        String sessionId = userMessage.isEmpty() ? null : sessionId(request);
+        Conversation conversation = sessionId != null ? aiSessionMemory.open(sessionId, owner) : null;
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
         // 并发防重复关闭哨兵：onCompletion / onTimeout / onError / 异步工作线程共享此状态
         AtomicBoolean completed = new AtomicBoolean(false);
@@ -212,42 +253,35 @@ public class AiAssistantService {
         emitter.onError(err -> completed.set(true));
 
         sseExecutor.execute(() -> {
-            // 跨线程恢复用户登录上下文，确保异步线程内的 @Tool 与推荐引擎读取到正确的 UserContext
-            if (currentUser != null) {
-                UserContext.set(currentUser);
-            } else {
-                UserContext.clear();
-            }
-            AiToolContext.init(step -> sendSseEvent(emitter, completed, "status", Map.of("step", step)), visitorId);
-
-            EffectiveAiConfig config = null;
             try {
-                if (request == null || request.getMessage() == null || request.getMessage().trim().isEmpty()) {
-                    sendSseEvent(emitter, completed, "error", Map.of("message", "对话消息不能为空"));
+                // 跨线程恢复用户登录上下文，确保异步线程内的 @Tool 与推荐引擎读取到正确的 UserContext
+                if (currentUser != null) {
+                    UserContext.set(currentUser);
+                } else {
+                    UserContext.clear();
+                }
+                if (conversation == null) {
+                    sendSseEvent(emitter, completed, "error", Map.of("code", 400, "message", "对话消息不能为空"));
                     completeEmitter(emitter, completed);
                     return;
                 }
 
-                String userMessage = request.getMessage().trim();
-                String sessionId = (request.getSessionId() != null && !request.getSessionId().trim().isEmpty())
-                        ? request.getSessionId().trim()
-                        : UUID.randomUUID().toString();
-
                 sendSseEvent(emitter, completed, "status", Map.of("step", "正在理解您的旅行需求..."));
 
-                config = aiConfigService.getEffectiveConfig();
+                EffectiveAiConfig config = aiConfigService.getEffectiveConfig();
+                AiToolContext.init(step -> sendSseEvent(emitter, completed, "status", Map.of("step", step)),
+                        visitorId, config);
                 AiChatResponse response = config.hasApiKey()
-                        ? handleSpringAiChat(sessionId, userMessage, config)
-                        : handleLocalFallback(sessionId, userMessage, config);
+                        ? handleSpringAiChat(sessionId, userMessage, conversation, config)
+                        : handleLocalFallback(sessionId, userMessage, conversation);
 
                 // 伪流式平滑分片推送回复正文，最后下发包含卡片、追问与链接的完整 done 事件
                 streamReplyDeltas(emitter, completed, response.getReply());
                 sendSseEvent(emitter, completed, "done", response);
                 completeEmitter(emitter, completed);
             } catch (Exception ex) {
-                log.warn("SSE chat stream failed: {}", ex.getMessage());
-                String safeMsg = sanitizeError(ex.getMessage(), config != null ? config.getApiKey() : null);
-                sendSseEvent(emitter, completed, "error", Map.of("message", safeMsg));
+                log.warn("AI 对话流处理失败");
+                sendSseEvent(emitter, completed, "error", Map.of("code", 500, "message", "对话暂时失败，请稍后重试"));
                 completeEmitter(emitter, completed);
             } finally {
                 // 双 ThreadLocal 彻底清理，杜绝守护线程池复用造成登录态或访客态泄漏
@@ -264,8 +298,17 @@ public class AiAssistantService {
      *
      * @param sessionId 会话唯一标识
      */
-    public void clearSession(String sessionId) {
-        aiSessionMemory.clear(sessionId);
+    public void clearSession(String sessionId, Owner owner) {
+        aiSessionMemory.clear(sessionId.trim(), owner);
+    }
+
+    private static String messageText(AiChatRequest request) {
+        return request == null || request.getMessage() == null ? "" : request.getMessage().trim();
+    }
+
+    private static String sessionId(AiChatRequest request) {
+        String supplied = request.getSessionId();
+        return supplied == null || supplied.isBlank() ? UUID.randomUUID().toString() : supplied.trim();
     }
 
     /**
@@ -361,8 +404,9 @@ public class AiAssistantService {
     /**
      * 执行真实 Spring AI {@link ChatClient} 对话与 10 大 {@code @Tool} Function Calling。
      */
-    private AiChatResponse handleSpringAiChat(String sessionId, String userMessage, EffectiveAiConfig config) {
-        List<Message> history = aiSessionMemory.getSpringAiMessages(sessionId);
+    private AiChatResponse handleSpringAiChat(String sessionId, String userMessage, Conversation conversation,
+                                              EffectiveAiConfig config) {
+        List<Message> history = conversation.messages();
         try {
             ChatClient chatClient = dynamicChatClientFactory.getOrCreateChatClient(config);
             String reply = chatClient.prompt()
@@ -376,30 +420,31 @@ public class AiAssistantService {
             if (reply == null || reply.isBlank()) {
                 reply = "我已完成数据查询，请查看下方为您整理的卡片信息。";
             }
-            aiSessionMemory.appendUserMessage(sessionId, userMessage);
-            aiSessionMemory.appendAssistantMessage(sessionId, reply);
+            reply = config.redactApiKey(reply);
+            conversation.appendTurn(config.redactApiKey(userMessage), reply);
 
             List<AiCard> cards = AiToolContext.getCards();
             return AiChatResponse.builder()
                     .sessionId(sessionId)
                     .reply(reply)
                     .mode(MODE_SPRING_AI)
-                    .model(config.getModel())
+                    .model(config.redactApiKey(config.getModel()))
                     .toolSteps(AiToolContext.getSteps())
                     .cards(cards)
                     .followUps(buildFollowUps(cards, userMessage))
                     .pageLink(AiToolContext.getPageLink())
                     .build();
         } catch (Exception ex) {
+            // 服务端日志保留脱敏诊断信息，对外仅返回固定提示，杜绝凭据或内部细节外泄
             String safeErr = sanitizeError(ex.getMessage(), config.getApiKey());
             log.warn("Spring AI call failed (provider={}, model={}): {}", config.getProvider(), config.getModel(), safeErr);
-            String reply = "外部大模型调用暂时失败（" + safeErr + "）。请检查右上角模型配置中的 API Key、Base URL 与网络连通性，或清空 API Key 切换回本地数据引擎。";
+            String reply = "外部大模型调用暂时失败，请稍后重试或联系管理员检查模型配置。";
             List<AiCard> cards = AiToolContext.getCards();
             return AiChatResponse.builder()
                     .sessionId(sessionId)
                     .reply(reply)
                     .mode(MODE_SPRING_AI)
-                    .model(config.getModel())
+                    .model(config.redactApiKey(config.getModel()))
                     .toolSteps(AiToolContext.getSteps())
                     .cards(cards)
                     .followUps(buildFollowUps(cards, userMessage))
@@ -411,12 +456,11 @@ public class AiAssistantService {
     /**
      * 无外部 API Key 时的本地数据库与混合推荐智能引擎（{@code mode = "local-fallback"}）。
      */
-    private AiChatResponse handleLocalFallback(String sessionId, String userMessage, EffectiveAiConfig config) {
+    private AiChatResponse handleLocalFallback(String sessionId, String userMessage, Conversation conversation) {
         String replyBody = routeLocalFallback(userMessage);
         String fullReply = replyBody + FALLBACK_FOOTER;
 
-        aiSessionMemory.appendUserMessage(sessionId, userMessage);
-        aiSessionMemory.appendAssistantMessage(sessionId, fullReply);
+        conversation.appendTurn(userMessage, fullReply);
 
         List<AiCard> cards = AiToolContext.getCards();
         return AiChatResponse.builder()
@@ -897,7 +941,7 @@ public class AiAssistantService {
                     .data(payload, MediaType.APPLICATION_JSON));
         } catch (Exception ex) {
             completed.set(true);
-            log.debug("SSE send skipped/failed for event {}: {}", eventName, ex.getMessage());
+            log.debug("SSE event send failed: {}", eventName);
         }
     }
 
@@ -1087,7 +1131,7 @@ public class AiAssistantService {
     }
 
     /**
-     * 脱敏异常信息中的明文 API Key 并截断长度，防止敏感密钥通过同步或 SSE error 事件外泄。
+     * 脱敏异常信息中的明文 API Key 并截断长度，仅用于服务端日志，防止敏感密钥写入日志。
      */
     private String sanitizeError(String raw, String apiKey) {
         if (raw == null || raw.isBlank()) {
@@ -1098,5 +1142,13 @@ public class AiAssistantService {
             sanitized = sanitized.replace(apiKey, "***");
         }
         return sanitized.length() > 160 ? sanitized.substring(0, 160) + "..." : sanitized;
+    }
+
+    /**
+     * 根据当前登录态与匿名访客标识构造会话归属；登录用户仅以 userId 归属，匿名会话绑定 visitorId。
+     */
+    private static Owner ownerFor(String visitorId) {
+        Long userId = UserContext.getCurrentUserId();
+        return userId != null ? new Owner(userId, null) : new Owner(null, visitorId);
     }
 }

@@ -43,7 +43,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.math.BigDecimal;
@@ -59,16 +62,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
@@ -94,7 +102,6 @@ class AiAssistantUnitTest {
     private AiProperties aiProperties;
     private DynamicChatClientFactory dynamicChatClientFactory;
     private AiConfigService aiConfigService;
-    private AiSessionMemory aiSessionMemory;
     private AiTravelTools aiTravelTools;
     private AiAssistantService aiAssistantService;
     private MockMvc mockMvc;
@@ -130,9 +137,9 @@ class AiAssistantUnitTest {
         aiProperties.setTemperature(0.7);
         aiProperties.setMaxTokens(2048);
 
-        dynamicChatClientFactory = new DynamicChatClientFactory();
+        dynamicChatClientFactory = spy(new DynamicChatClientFactory());
         aiConfigService = new AiConfigService(aiProperties, aiModelConfigMapper, dynamicChatClientFactory);
-        aiSessionMemory = new AiSessionMemory();
+        AiSessionMemory aiSessionMemory = new AiSessionMemory();
 
         OrderServiceImpl orderService = new OrderServiceImpl(orderMapper, tourMapper);
         InquiryServiceImpl inquiryService = new InquiryServiceImpl(inquiryMapper);
@@ -233,8 +240,9 @@ class AiAssistantUnitTest {
 
     @Test
     void configLifecycle_maskKey_preserveExistingKey_reset_andTestWithoutKey() throws Exception {
+        String adminToken = adminToken();
         // 1. 默认配置读取
-        mockMvc.perform(get("/api/ai/config"))
+        mockMvc.perform(get("/api/ai/config").header("Authorization", adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.provider").value("deepseek"))
@@ -246,6 +254,7 @@ class AiAssistantUnitTest {
 
         // 2. 未填 Key 测试返回 ok=false
         mockMvc.perform(post("/api/ai/config/test")
+                        .header("Authorization", adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isOk())
@@ -256,6 +265,7 @@ class AiAssistantUnitTest {
         // 3. 更新配置写入 Key，返回脱敏 Key 且绝不暴露明文
         String secretKey = "sk-secret-key-1234567890";
         mockMvc.perform(put("/api/ai/config")
+                        .header("Authorization", adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -272,12 +282,13 @@ class AiAssistantUnitTest {
                 .andExpect(jsonPath("$.data.baseUrl").value("https://api.openai.com/v1"))
                 .andExpect(jsonPath("$.data.model").value("gpt-4o-mini"))
                 .andExpect(jsonPath("$.data.hasApiKey").value(true))
-                .andExpect(jsonPath("$.data.apiKeyMasked").value("sk-****7890"))
+                .andExpect(jsonPath("$.data.apiKeyMasked").value("****"))
                 .andExpect(jsonPath("$.data.source").value("database"))
                 .andExpect(content().string(not(containsString(secretKey))));
 
         // 4. 再次更新不传 apiKey（空串），应保留已有 Key
         mockMvc.perform(put("/api/ai/config")
+                        .header("Authorization", adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -292,15 +303,43 @@ class AiAssistantUnitTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.model").value("gpt-4o"))
                 .andExpect(jsonPath("$.data.hasApiKey").value(true))
-                .andExpect(jsonPath("$.data.apiKeyMasked").value("sk-****7890"));
+                .andExpect(jsonPath("$.data.apiKeyMasked").value("****"));
         assertEquals(secretKey, dbConfigStore.get().getApiKey());
 
         // 5. 重置配置回到默认
-        mockMvc.perform(post("/api/ai/config/reset"))
+        mockMvc.perform(post("/api/ai/config/reset").header("Authorization", adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.source").value("default"))
                 .andExpect(jsonPath("$.data.provider").value("deepseek"))
                 .andExpect(jsonPath("$.data.hasApiKey").value(false));
+    }
+
+    @Test
+    void allConfigRoutesRequireAnAdministrator() throws Exception {
+        when(userService.getById(42L)).thenReturn(alice);
+        for (String path : List.of("/api/ai/config", "/api/ai/config/test", "/api/ai/config/reset")) {
+            assertConfigDenied(path.endsWith("/config") ? get(path) : post(path), 401, null);
+            assertConfigDenied(path.endsWith("/config") ? get(path) : post(path), 403, "Bearer " + aliceToken);
+        }
+        assertConfigDenied(put("/api/ai/config").contentType(MediaType.APPLICATION_JSON).content("{}"), 401, null);
+        assertConfigDenied(put("/api/ai/config").contentType(MediaType.APPLICATION_JSON).content("{}"), 403, "Bearer " + aliceToken);
+        verifyNoInteractions(aiModelConfigMapper);
+    }
+
+    private void assertConfigDenied(MockHttpServletRequestBuilder request, int code, String authorization) throws Exception {
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        mockMvc.perform(request).andExpect(status().is(code)).andExpect(jsonPath("$.code").value(code));
+    }
+
+    private String adminToken() {
+        User admin = new User();
+        admin.setId(43L);
+        admin.setStatus(1);
+        admin.setRole(1);
+        when(userService.getById(43L)).thenReturn(admin);
+        return "Bearer " + JwtUtil.generateToken(43L, "admin");
     }
 
     @Test
@@ -382,6 +421,7 @@ class AiAssistantUnitTest {
 
     @Test
     void localFallback_routesIntentsAndSupportsOptionalAuthAndSessionClear() throws Exception {
+        MockHttpSession guest = new MockHttpSession();
         when(destinationService.getAllActive()).thenReturn(List.of(sanyaDest, jiuzhaiDest));
         when(tagService.getAllTags()).thenReturn(sanyaTour.getTags());
         when(tourService.getHotTours(any(Integer.class))).thenReturn(List.of(sanyaTour, jiuzhaiTour));
@@ -391,6 +431,7 @@ class AiAssistantUnitTest {
 
         // 1. 目的地查询（匿名 + 无效 Token 也应静默按匿名处理，不报 401）
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .header("Authorization", "Bearer invalid.jwt.token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -404,6 +445,7 @@ class AiAssistantUnitTest {
 
         // 2. 线路对比 -> tour_compare
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 { "sessionId": "sess-1", "message": "帮我对比一下三亚和九寨沟" }
@@ -413,6 +455,7 @@ class AiAssistantUnitTest {
 
         // 3. 匿名查我的记录 -> auth_required
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 { "sessionId": "sess-1", "message": "查一下我的订单" }
@@ -429,13 +472,14 @@ class AiAssistantUnitTest {
                         .header("Authorization", "Bearer " + aliceToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                { "sessionId": "sess-1", "message": "查一下我的订单" }
+                                { "sessionId": "sess-alice", "message": "查一下我的订单" }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.cards[0].type").value("my_records"));
 
         // 5. 下单草稿 -> order_draft
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 { "sessionId": "sess-1", "message": "帮我预订线路1，2个人" }
@@ -446,6 +490,7 @@ class AiAssistantUnitTest {
 
         // 6. 定制咨询草稿 -> inquiry_draft
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 { "sessionId": "sess-1", "message": "我要定制三亚行程，联系顾问" }
@@ -454,11 +499,75 @@ class AiAssistantUnitTest {
                 .andExpect(jsonPath("$.data.cards[0].type").value("inquiry_draft"));
 
         // 7. 清空会话记忆
-        assertEquals(12, aiSessionMemory.getMessageCount("sess-1"));
-        mockMvc.perform(delete("/api/ai/sessions/sess-1"))
+        mockMvc.perform(delete("/api/ai/sessions/sess-1").session(guest))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
-        assertEquals(0, aiSessionMemory.getMessageCount("sess-1"));
+    }
+
+    @Test
+    void chatStreamAndClearShareGuestAndAccountOwnership() throws Exception {
+        when(userService.getById(42L)).thenReturn(alice);
+        MockHttpSession stranger = new MockHttpSession();
+        String guestId = "guest-conversation";
+        MvcResult first = mockMvc.perform(chatRequest("/api/ai/chat", guestId))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.sessionId").value(guestId)).andReturn();
+        MockHttpSession guest = (MockHttpSession) first.getRequest().getSession(false);
+        assertNotNull(guest);
+
+        mockMvc.perform(chatRequest("/api/ai/chat", guestId).session(stranger))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(chatRequest("/api/ai/chat/stream", guestId).accept(MediaType.TEXT_EVENT_STREAM).session(stranger))
+                .andExpect(status().isForbidden()).andExpect(request().asyncNotStarted())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(delete("/api/ai/sessions/" + guestId)).andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/ai/sessions/" + guestId).session(stranger)).andExpect(status().isForbidden());
+        mockMvc.perform(chatRequest("/api/ai/chat", guestId).session(guest).header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isForbidden());
+
+        MvcResult stream = mockMvc.perform(chatRequest("/api/ai/chat/stream", guestId).session(guest))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(stream)).andExpect(status().isOk()).andExpect(content().string(containsString("event:done")));
+        mockMvc.perform(delete("/api/ai/sessions/" + guestId).session(guest)).andExpect(status().isOk());
+
+        String accountId = "account-conversation";
+        mockMvc.perform(chatRequest("/api/ai/chat", accountId).header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/ai/sessions/" + accountId).session(guest)).andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/ai/sessions/" + accountId).header("Authorization", adminToken()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/ai/sessions/" + accountId).header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk());
+    }
+
+    private static MockHttpServletRequestBuilder chatRequest(String path, String sessionId) {
+        return post(path).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"sessionId":"%s", "message":"你好"}
+                        """.formatted(sessionId));
+    }
+
+    @Test
+    void providerErrorsAreGenericInBothChatResponses() throws Exception {
+        String fixture = "provider-test-credential";
+        AiModelConfig config = new AiModelConfig();
+        config.setBaseUrl("https://provider.example/v1");
+        config.setApiKey(fixture);
+        dbConfigStore.set(config);
+        doThrow(new IllegalStateException(fixture)).when(dynamicChatClientFactory).getOrCreateChatClient(any());
+
+        MvcResult first = mockMvc.perform(chatRequest("/api/ai/chat", "external-chat"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.mode").value("spring-ai"))
+                .andExpect(jsonPath("$.data.reply", containsString("外部大模型调用暂时失败")))
+                .andExpect(content().string(not(containsString(fixture))))
+                .andReturn();
+        MockHttpSession guest = (MockHttpSession) first.getRequest().getSession(false);
+        MvcResult stream = mockMvc.perform(chatRequest("/api/ai/chat/stream", "external-chat").session(guest))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(stream)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("外部大模型调用暂时失败")))
+                .andExpect(content().string(not(containsString(fixture))));
     }
 
     @Test

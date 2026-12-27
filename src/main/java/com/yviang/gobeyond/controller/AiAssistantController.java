@@ -2,6 +2,7 @@ package com.yviang.gobeyond.controller;
 
 import com.yviang.gobeyond.ai.AiAssistantService;
 import com.yviang.gobeyond.ai.AiConfigService;
+import com.yviang.gobeyond.ai.AiSessionMemory.Owner;
 import com.yviang.gobeyond.ai.dto.AiActionConfirmResponse;
 import com.yviang.gobeyond.ai.dto.AiChatRequest;
 import com.yviang.gobeyond.ai.dto.AiChatResponse;
@@ -12,11 +13,18 @@ import com.yviang.gobeyond.common.Result;
 import com.yviang.gobeyond.dto.InquiryCreateRequest;
 import com.yviang.gobeyond.dto.OrderCreateRequest;
 import com.yviang.gobeyond.entity.User;
+import com.yviang.gobeyond.exception.ForbiddenException;
 import com.yviang.gobeyond.exception.UnauthorizedException;
 import com.yviang.gobeyond.interceptor.UserContext;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -55,10 +63,15 @@ public class AiAssistantController {
      * @return 统一包装后的 {@link AiChatResponse}（含 Markdown 回复、富卡片、追问与站内直达链接）
      */
     @PostMapping("/chat")
-    public Result<AiChatResponse> chat(
-            @RequestBody AiChatRequest request,
-            @RequestHeader(value = "X-Visitor-Id", required = false) String visitorId
-    ) {
+    public Result<AiChatResponse> chat(@RequestBody AiChatRequest request, HttpServletRequest servletRequest) {
+        String visitorId = servletRequest.getHeader("X-Visitor-Id");
+        return Result.success(aiAssistantService.chat(request, sessionOwner(servletRequest, true), visitorId));
+    }
+
+    /**
+     * 兼容以匿名访客标识直接调用服务层重载的入口（非独立映射端点）。
+     */
+    public Result<AiChatResponse> chat(AiChatRequest request, String visitorId) {
         return Result.success(aiAssistantService.chat(request, visitorId));
     }
 
@@ -76,18 +89,28 @@ public class AiAssistantController {
      * @return 异步推送事件流的 {@link SseEmitter}
      */
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter chatStream(
-            @RequestBody AiChatRequest request,
-            @RequestHeader(value = "X-Visitor-Id", required = false) String visitorId,
-            jakarta.servlet.http.HttpServletResponse response
-    ) {
+    public SseEmitter chatStream(@RequestBody AiChatRequest request,
+                                 HttpServletRequest servletRequest, HttpServletResponse response) {
+        response.setCharacterEncoding("UTF-8");
+        User currentUser = UserContext.get();
+        String visitorId = servletRequest.getHeader("X-Visitor-Id");
         try {
-            response.setCharacterEncoding("UTF-8");
-            // 在 Servlet 线程捕获 ThreadLocal 中的当前登录用户，交由服务层在异步线程恢复并清理
-            User currentUser = UserContext.get();
+            return aiAssistantService.chatStream(request, currentUser, sessionOwner(servletRequest, true), visitorId);
+        } finally {
+            // MVC async completion can run on a different Servlet thread.
+            UserContext.clear();
+        }
+    }
+
+    /**
+     * 兼容以匿名访客标识直接调用服务层流式重载的入口（非独立映射端点）。
+     */
+    public SseEmitter chatStream(AiChatRequest request, String visitorId, HttpServletResponse response) {
+        response.setCharacterEncoding("UTF-8");
+        User currentUser = UserContext.get();
+        try {
             return aiAssistantService.chatStream(request, currentUser, visitorId);
         } finally {
-            // 纵深防御：在返回 SseEmitter 交出 Servlet 线程前立即清理 UserContext，防止 Tomcat 异步线程交接期 ThreadLocal 残留
             UserContext.clear();
         }
     }
@@ -99,17 +122,20 @@ public class AiAssistantController {
      */
     @GetMapping("/config")
     public Result<AiConfigResponse> getConfig() {
+        requireAdmin();
         return Result.success(aiConfigService.getConfigView());
     }
 
     /**
-     * 更新并持久化外部大模型配置（未传新 {@code apiKey} 时保留现有已存 Key，并立即失效模型缓存实现热更新）。
+     * 更新并持久化外部大模型配置（地址不变且未传新 {@code apiKey} 时保留现有已存 Key；
+     * 更改地址时必须提供新地址对应的 Key，并立即失效模型缓存实现热更新）。
      *
      * @param request 配置更新请求体
      * @return 更新后的脱敏配置视图
      */
     @PutMapping("/config")
     public Result<AiConfigResponse> updateConfig(@RequestBody AiConfigUpdateRequest request) {
+        requireAdmin();
         return Result.success(aiConfigService.updateConfig(request));
     }
 
@@ -120,6 +146,7 @@ public class AiAssistantController {
      */
     @PostMapping("/config/reset")
     public Result<AiConfigResponse> resetConfig() {
+        requireAdmin();
         return Result.success(aiConfigService.resetConfig());
     }
 
@@ -131,6 +158,7 @@ public class AiAssistantController {
      */
     @PostMapping("/config/test")
     public Result<AiConfigTestResponse> testConfig(@RequestBody(required = false) AiConfigUpdateRequest request) {
+        requireAdmin();
         return Result.success(aiConfigService.testConnection(request));
     }
 
@@ -141,9 +169,44 @@ public class AiAssistantController {
      * @return 空成功响应
      */
     @DeleteMapping("/sessions/{sessionId}")
-    public Result<Void> clearSession(@PathVariable String sessionId) {
-        aiAssistantService.clearSession(sessionId);
+    public Result<Void> clearSession(@PathVariable String sessionId, HttpServletRequest request) {
+        aiAssistantService.clearSession(sessionId, sessionOwner(request, false));
         return Result.success();
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<Result<Void>> forbidden(ForbiddenException ex) {
+        // Use the same JSON Result when the client accepts only an SSE success response.
+        return ResponseEntity.status(403).contentType(MediaType.APPLICATION_JSON)
+                .body(Result.error(403, ex.getMessage()));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Result<Void>> invalidRequestBody() {
+        return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON)
+                .body(Result.error(400, "请求体格式错误或字段类型不合法"));
+    }
+
+    private static void requireAdmin() {
+        User user = UserContext.get();
+        if (user == null || user.getId() == null) {
+            throw new UnauthorizedException("请先登录");
+        }
+        if (!Integer.valueOf(1).equals(user.getRole())) {
+            throw new ForbiddenException("仅管理员可管理 AI 配置");
+        }
+    }
+
+    private static Owner sessionOwner(HttpServletRequest request, boolean createGuestSession) {
+        Long userId = UserContext.getCurrentUserId();
+        if (userId != null) {
+            return new Owner(userId, null);
+        }
+        if (request.isRequestedSessionIdFromURL()) {
+            throw new ForbiddenException("无权访问此 AI 会话");
+        }
+        HttpSession guestSession = request.getSession(createGuestSession);
+        return guestSession != null ? new Owner(null, guestSession.getId()) : null;
     }
 
     /**
