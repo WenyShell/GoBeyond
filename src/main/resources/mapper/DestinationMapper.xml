@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yviang.gobeyond.mapper.DestinationMapper">
+
+    <resultMap id="BaseResultMap" type="com.yviang.gobeyond.entity.Destination">
+        <id column="id" property="id"/>
+        <result column="name" property="name"/>
+        <result column="description" property="description"/>
+        <result column="location" property="location"/>
+        <result column="province" property="province"/>
+        <result column="city" property="city"/>
+        <result column="price" property="price"/>
+        <result column="image" property="image"/>
+        <result column="images" property="images"/>
+        <result column="rating" property="rating"/>
+        <result column="best_time" property="bestTime"/>
+        <result column="duration" property="duration"/>
+        <result column="highlights" property="highlights"/>
+        <result column="traffic_info" property="trafficInfo"/>
+        <result column="tips" property="tips"/>
+        <result column="sort_order" property="sortOrder"/>
+        <result column="status" property="status"/>
+        <result column="view_count" property="viewCount"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+        <result column="is_deleted" property="isDeleted"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, name, description, location, province, city, price, image, images,
+        rating, best_time, duration, highlights, traffic_info, tips,
+        sort_order, status, view_count, create_time, update_time, is_deleted
+    </sql>
+
+    <select id="selectById" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM destination
+        WHERE id = #{id} AND is_deleted = 0
+    </select>
+
+    <select id="selectAllActive" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM destination
+        WHERE status = 1 AND is_deleted = 0
+        ORDER BY sort_order ASC, id DESC
+    </select>
+
+    <select id="selectByProvince" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM destination
+        WHERE province = #{province} AND status = 1 AND is_deleted = 0
+        ORDER BY sort_order ASC
+    </select>
+
+    <select id="selectByCity" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM destination
+        WHERE city = #{city} AND status = 1 AND is_deleted = 0
+    </select>
+
+    <select id="search" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM destination
+        WHERE (name LIKE CONCAT('%', #{keyword}, '%') 
+            OR description LIKE CONCAT('%', #{keyword}, '%') 
+            OR location LIKE CONCAT('%', #{keyword}, '%'))
+        AND status = 1 AND is_deleted = 0
+    </select>
+
+    <select id="selectHotDestinations" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM destination
+        WHERE status = 1 AND is_deleted = 0
+        ORDER BY view_count DESC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO destination (name, description, location, province, city, price, 
+            image, images, rating, best_time, duration, highlights, traffic_info, tips,
+            sort_order, status)
+        VALUES (#{name}, #{description}, #{location}, #{province}, #{city}, #{price},
+            #{image}, #{images}, #{rating}, #{bestTime}, #{duration}, #{highlights}, 
+            #{trafficInfo}, #{tips}, #{sortOrder}, #{status})
+    </insert>
+
+    <update id="update">
+        UPDATE destination
+        <set>
+            <if test="name != null">name = #{name},</if>
+            <if test="description != null">description = #{description},</if>
+            <if test="location != null">location = #{location},</if>
+            <if test="province != null">province = #{province},</if>
+            <if test="city != null">city = #{city},</if>
+            <if test="price != null">price = #{price},</if>
+            <if test="image != null">image = #{image},</if>
+            <if test="images != null">images = #{images},</if>
+            <if test="rating != null">rating = #{rating},</if>
+            <if test="bestTime != null">best_time = #{bestTime},</if>
+            <if test="duration != null">duration = #{duration},</if>
+            <if test="highlights != null">highlights = #{highlights},</if>
+            <if test="trafficInfo != null">traffic_info = #{trafficInfo},</if>
+            <if test="tips != null">tips = #{tips},</if>
+            <if test="sortOrder != null">sort_order = #{sortOrder},</if>
+            <if test="status != null">status = #{status},</if>
+            <if test="viewCount != null">view_count = #{viewCount},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
+
+    <update id="deleteById">
+        UPDATE destination SET is_deleted = 1 WHERE id = #{id}
+    </update>
+
+    <update id="incrementViewCount">
+        UPDATE destination SET view_count = view_count + 1 WHERE id = #{id}
+    </update>
+
+    <select id="selectDestinationTags" resultType="com.yviang.gobeyond.entity.Tag">
+        SELECT t.id, t.name, t.type, t.color, t.sort_order AS sortOrder, t.create_time AS createTime
+        FROM tag t
+        INNER JOIN destination_tag dt ON t.id = dt.tag_id
+        WHERE dt.destination_id = #{destinationId}
+        ORDER BY t.sort_order ASC, t.id ASC
+    </select>
+
+</mapper>

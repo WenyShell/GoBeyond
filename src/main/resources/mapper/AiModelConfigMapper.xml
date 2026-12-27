@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yviang.gobeyond.mapper.AiModelConfigMapper">
+
+    <resultMap id="BaseResultMap" type="com.yviang.gobeyond.entity.AiModelConfig">
+        <id column="id" property="id"/>
+        <result column="config_key" property="configKey"/>
+        <result column="provider" property="provider"/>
+        <result column="base_url" property="baseUrl"/>
+        <result column="api_key" property="apiKey"/>
+        <result column="model" property="model"/>
+        <result column="temperature" property="temperature"/>
+        <result column="max_tokens" property="maxTokens"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <select id="selectByConfigKey" resultMap="BaseResultMap">
+        SELECT id, config_key, provider, base_url, api_key, model, temperature, max_tokens, create_time, update_time
+        FROM ai_model_config
+        WHERE config_key = #{configKey}
+        LIMIT 1
+    </select>
+
+    <insert id="upsert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO ai_model_config (
+            config_key, provider, base_url, api_key, model, temperature, max_tokens
+        ) VALUES (
+            #{configKey}, #{provider}, #{baseUrl}, #{apiKey}, #{model}, #{temperature}, #{maxTokens}
+        )
+        ON DUPLICATE KEY UPDATE
+            provider = VALUES(provider),
+            base_url = VALUES(base_url),
+            api_key = VALUES(api_key),
+            model = VALUES(model),
+            temperature = VALUES(temperature),
+            max_tokens = VALUES(max_tokens),
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <delete id="deleteByConfigKey">
+        DELETE FROM ai_model_config
+        WHERE config_key = #{configKey}
+    </delete>
+
+</mapper>

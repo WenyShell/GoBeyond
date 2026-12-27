@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: GoBeyond
+  profiles:
+    active: local
+  servlet:
+    multipart:
+      location: ${java.io.tmpdir}/spring-boot-multipart
+  datasource:
+    url: jdbc:mysql://localhost:3306/gobeyond?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
+    username: root
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  mail:
+    host: smtp.163.com
+    port: 587
+    username: weiyux26@163.com
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          connectiontimeout: 10000
+          timeout: 15000
+          writetimeout: 15000
+          starttls:
+            enable: true
+          from: weiyux26@163.com
+
+# 服务器配置
+server:
+  port: 8082
+
+# GoBeyond Spring AI 智能旅行助理默认配置（可被数据库 ai_model_config 热覆盖）
+gobeyond:
+  ai:
+    provider: deepseek
+    base-url: https://api.deepseek.com
+    api-key: ${GOBEYOND_AI_API_KEY:}
+    model: deepseek-chat
+    temperature: 0.7
+    max-tokens: 2048

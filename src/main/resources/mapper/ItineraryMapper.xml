@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yviang.gobeyond.mapper.ItineraryMapper">
+
+    <resultMap id="BaseResultMap" type="com.yviang.gobeyond.entity.Itinerary">
+        <id column="id" property="id"/>
+        <result column="tour_id" property="tourId"/>
+        <result column="day_number" property="dayNumber"/>
+        <result column="title" property="title"/>
+        <result column="content" property="content"/>
+        <result column="meals" property="meals"/>
+        <result column="accommodation" property="accommodation"/>
+        <result column="scenic_spots" property="scenicSpots"/>
+        <result column="activities" property="activities"/>
+        <result column="tips" property="tips"/>
+        <result column="images" property="images"/>
+        <result column="sort_order" property="sortOrder"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, tour_id, day_number, title, content, meals, accommodation, 
+        scenic_spots, activities, tips, images, sort_order, create_time, update_time
+    </sql>
+
+    <select id="selectById" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM itinerary
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByTourId" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM itinerary
+        WHERE tour_id = #{tourId}
+        ORDER BY day_number ASC
+    </select>
+
+    <select id="selectByTourIdAndDayNumber" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM itinerary
+        WHERE tour_id = #{tourId} AND day_number = #{dayNumber}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO itinerary (tour_id, day_number, title, content, meals, 
+            accommodation, scenic_spots, activities, tips, images, sort_order)
+        VALUES (#{tourId}, #{dayNumber}, #{title}, #{content}, #{meals}, 
+            #{accommodation}, #{scenicSpots}, #{activities}, #{tips}, #{images}, #{sortOrder})
+    </insert>
+
+    <insert id="batchInsert">
+        INSERT INTO itinerary (tour_id, day_number, title, content, meals, 
+            accommodation, scenic_spots, activities, tips, images, sort_order)
+        VALUES
+        <foreach collection="list" item="item" separator=",">
+            (#{item.tourId}, #{item.dayNumber}, #{item.title}, #{item.content}, #{item.meals}, 
+            #{item.accommodation}, #{item.scenicSpots}, #{item.activities}, #{item.tips}, 
+            #{item.images}, #{item.sortOrder})
+        </foreach>
+    </insert>
+
+    <update id="update">
+        UPDATE itinerary
+        <set>
+            <if test="tourId != null">tour_id = #{tourId},</if>
+            <if test="dayNumber != null">day_number = #{dayNumber},</if>
+            <if test="title != null">title = #{title},</if>
+            <if test="content != null">content = #{content},</if>
+            <if test="meals != null">meals = #{meals},</if>
+            <if test="accommodation != null">accommodation = #{accommodation},</if>
+            <if test="scenicSpots != null">scenic_spots = #{scenicSpots},</if>
+            <if test="activities != null">activities = #{activities},</if>
+            <if test="tips != null">tips = #{tips},</if>
+            <if test="images != null">images = #{images},</if>
+            <if test="sortOrder != null">sort_order = #{sortOrder},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM itinerary WHERE id = #{id}
+    </delete>
+
+    <delete id="deleteByTourId">
+        DELETE FROM itinerary WHERE tour_id = #{tourId}
+    </delete>
+
+</mapper>

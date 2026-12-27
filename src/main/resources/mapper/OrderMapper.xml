@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yviang.gobeyond.mapper.OrderMapper">
+
+    <resultMap id="BaseResultMap" type="com.yviang.gobeyond.entity.Order">
+        <id column="id" property="id"/>
+        <result column="order_no" property="orderNo"/>
+        <result column="user_id" property="userId"/>
+        <result column="tour_id" property="tourId"/>
+        <result column="tour_title" property="tourTitle"/>
+        <result column="tour_image" property="tourImage"/>
+        <result column="departure_date" property="departureDate"/>
+        <result column="return_date" property="returnDate"/>
+        <result column="duration" property="duration"/>
+        <result column="adult_count" property="adultCount"/>
+        <result column="child_count" property="childCount"/>
+        <result column="adult_price" property="adultPrice"/>
+        <result column="child_price" property="childPrice"/>
+        <result column="total_amount" property="totalAmount"/>
+        <result column="discount_amount" property="discountAmount"/>
+        <result column="payable_amount" property="payableAmount"/>
+        <result column="paid_amount" property="paidAmount"/>
+        <result column="contact_name" property="contactName"/>
+        <result column="contact_phone" property="contactPhone"/>
+        <result column="contact_email" property="contactEmail"/>
+        <result column="contact_wechat" property="contactWechat"/>
+        <result column="remark" property="remark"/>
+        <result column="status" property="status"/>
+        <result column="pay_status" property="payStatus"/>
+        <result column="pay_time" property="payTime"/>
+        <result column="pay_method" property="payMethod"/>
+        <result column="pay_trade_no" property="payTradeNo"/>
+        <result column="confirm_time" property="confirmTime"/>
+        <result column="cancel_time" property="cancelTime"/>
+        <result column="cancel_reason" property="cancelReason"/>
+        <result column="finish_time" property="finishTime"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, order_no, user_id, tour_id, tour_title, tour_image, departure_date, return_date,
+        duration, adult_count, child_count, adult_price, child_price, total_amount, 
+        discount_amount, payable_amount, paid_amount, contact_name, contact_phone, 
+        contact_email, contact_wechat, remark, status, pay_status, pay_time, pay_method,
+        pay_trade_no, confirm_time, cancel_time, cancel_reason, finish_time, 
+        create_time, update_time
+    </sql>
+
+    <sql id="Joined_Column_List">
+        o.id, o.order_no, o.user_id, o.tour_id,
+        COALESCE(NULLIF(o.tour_title, ''), t.title) AS tour_title,
+        COALESCE(NULLIF(o.tour_image, ''), t.image) AS tour_image,
+        o.departure_date, o.return_date,
+        COALESCE(NULLIF(o.duration, ''), t.duration) AS duration,
+        o.adult_count, o.child_count, o.adult_price, o.child_price, o.total_amount,
+        o.discount_amount, o.payable_amount, o.paid_amount, o.contact_name, o.contact_phone,
+        o.contact_email, o.contact_wechat, o.remark, o.status, o.pay_status, o.pay_time, o.pay_method,
+        o.pay_trade_no, o.confirm_time, o.cancel_time, o.cancel_reason, o.finish_time,
+        o.create_time, o.update_time
+    </sql>
+
+    <select id="selectById" resultMap="BaseResultMap">
+        SELECT <include refid="Joined_Column_List"/>
+        FROM orders o
+        LEFT JOIN tour t ON o.tour_id = t.id
+        WHERE o.id = #{id}
+    </select>
+
+    <select id="selectByOrderNo" resultMap="BaseResultMap">
+        SELECT <include refid="Joined_Column_List"/>
+        FROM orders o
+        LEFT JOIN tour t ON o.tour_id = t.id
+        WHERE o.order_no = #{orderNo}
+    </select>
+
+    <select id="selectByUserId" resultMap="BaseResultMap">
+        SELECT <include refid="Joined_Column_List"/>
+        FROM orders o
+        LEFT JOIN tour t ON o.tour_id = t.id
+        WHERE o.user_id = #{userId}
+        ORDER BY o.create_time DESC, o.id DESC
+    </select>
+
+    <select id="selectByUserIdAndStatus" resultMap="BaseResultMap">
+        SELECT <include refid="Joined_Column_List"/>
+        FROM orders o
+        LEFT JOIN tour t ON o.tour_id = t.id
+        WHERE o.user_id = #{userId} AND o.status = #{status}
+        ORDER BY o.create_time DESC, o.id DESC
+    </select>
+
+    <select id="selectByTourId" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM orders
+        WHERE tour_id = #{tourId}
+        ORDER BY create_time DESC
+    </select>
+
+    <select id="selectPendingOrders" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM orders
+        WHERE status = 0
+        ORDER BY create_time ASC
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO orders (order_no, user_id, tour_id, tour_title, tour_image, 
+            departure_date, return_date, duration, adult_count, child_count, 
+            adult_price, child_price, total_amount, discount_amount, payable_amount, 
+            paid_amount, contact_name, contact_phone, contact_email, contact_wechat, 
+            remark, status, pay_status)
+        VALUES (#{orderNo}, #{userId}, #{tourId}, #{tourTitle}, #{tourImage}, 
+            #{departureDate}, #{returnDate}, #{duration}, #{adultCount}, #{childCount}, 
+            #{adultPrice}, #{childPrice}, #{totalAmount}, #{discountAmount}, #{payableAmount}, 
+            #{paidAmount}, #{contactName}, #{contactPhone}, #{contactEmail}, #{contactWechat}, 
+            #{remark}, #{status}, #{payStatus})
+    </insert>
+
+    <update id="update">
+        UPDATE orders
+        <set>
+            <if test="tourTitle != null">tour_title = #{tourTitle},</if>
+            <if test="tourImage != null">tour_image = #{tourImage},</if>
+            <if test="departureDate != null">departure_date = #{departureDate},</if>
+            <if test="returnDate != null">return_date = #{returnDate},</if>
+            <if test="duration != null">duration = #{duration},</if>
+            <if test="adultCount != null">adult_count = #{adultCount},</if>
+            <if test="childCount != null">child_count = #{childCount},</if>
+            <if test="adultPrice != null">adult_price = #{adultPrice},</if>
+            <if test="childPrice != null">child_price = #{childPrice},</if>
+            <if test="totalAmount != null">total_amount = #{totalAmount},</if>
+            <if test="discountAmount != null">discount_amount = #{discountAmount},</if>
+            <if test="payableAmount != null">payable_amount = #{payableAmount},</if>
+            <if test="paidAmount != null">paid_amount = #{paidAmount},</if>
+            <if test="contactName != null">contact_name = #{contactName},</if>
+            <if test="contactPhone != null">contact_phone = #{contactPhone},</if>
+            <if test="contactEmail != null">contact_email = #{contactEmail},</if>
+            <if test="contactWechat != null">contact_wechat = #{contactWechat},</if>
+            <if test="remark != null">remark = #{remark},</if>
+            <if test="status != null">status = #{status},</if>
+            <if test="payStatus != null">pay_status = #{payStatus},</if>
+            <if test="payTime != null">pay_time = #{payTime},</if>
+            <if test="payMethod != null">pay_method = #{payMethod},</if>
+            <if test="payTradeNo != null">pay_trade_no = #{payTradeNo},</if>
+            <if test="confirmTime != null">confirm_time = #{confirmTime},</if>
+            <if test="cancelTime != null">cancel_time = #{cancelTime},</if>
+            <if test="cancelReason != null">cancel_reason = #{cancelReason},</if>
+            <if test="finishTime != null">finish_time = #{finishTime},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateStatus">
+        UPDATE orders SET status = #{status} WHERE id = #{id}
+    </update>
+
+    <update id="payOrderAtomically">
+        UPDATE orders
+        SET status = 1,
+            pay_status = 1,
+            paid_amount = payable_amount,
+            pay_time = #{payTime},
+            pay_method = #{payMethod},
+            pay_trade_no = #{payTradeNo},
+            update_time = NOW()
+        WHERE id = #{id} AND user_id = #{userId} AND status = 0
+    </update>
+
+    <update id="cancelOrderAtomically">
+        UPDATE orders
+        SET status = 4,
+            cancel_time = #{cancelTime},
+            cancel_reason = #{cancelReason},
+            update_time = NOW()
+        WHERE id = #{id} AND user_id = #{userId} AND status IN (0, 1)
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM orders WHERE id = #{id}
+    </delete>
+
+</mapper>

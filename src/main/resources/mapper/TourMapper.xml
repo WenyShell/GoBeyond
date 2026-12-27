@@ -1,0 +1,262 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yviang.gobeyond.mapper.TourMapper">
+
+    <resultMap id="BaseResultMap" type="com.yviang.gobeyond.entity.Tour">
+        <id column="id" property="id"/>
+        <result column="destination_id" property="destinationId"/>
+        <result column="title" property="title"/>
+        <result column="subtitle" property="subtitle"/>
+        <result column="description" property="description"/>
+        <result column="price" property="price"/>
+        <result column="original_price" property="originalPrice"/>
+        <result column="image" property="image"/>
+        <result column="images" property="images"/>
+        <result column="duration" property="duration"/>
+        <result column="duration_days" property="durationDays"/>
+        <result column="group_size" property="groupSize"/>
+        <result column="min_group_size" property="minGroupSize"/>
+        <result column="max_group_size" property="maxGroupSize"/>
+        <result column="rating" property="rating"/>
+        <result column="review_count" property="reviewCount"/>
+        <result column="highlights" property="highlights"/>
+        <result column="includes" property="includes"/>
+        <result column="excludes" property="excludes"/>
+        <result column="notes" property="notes"/>
+        <result column="booking_info" property="bookingInfo"/>
+        <result column="refund_policy" property="refundPolicy"/>
+        <result column="sort_order" property="sortOrder"/>
+        <result column="status" property="status"/>
+        <result column="view_count" property="viewCount"/>
+        <result column="booking_count" property="bookingCount"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+        <result column="is_deleted" property="isDeleted"/>
+        <result column="destination_name" property="destinationName"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, destination_id, title, subtitle, description, price, original_price,
+        image, images, duration, duration_days, group_size, min_group_size, max_group_size,
+        rating, review_count, highlights, includes, excludes, notes, booking_info, refund_policy,
+        sort_order, status, view_count, booking_count, create_time, update_time, is_deleted
+    </sql>
+
+    <select id="selectById" resultMap="BaseResultMap">
+        SELECT t.id, t.destination_id, t.title, t.subtitle, t.description, t.price, t.original_price,
+               t.image, t.images, t.duration, t.duration_days, t.group_size, t.min_group_size, t.max_group_size,
+               t.rating, t.review_count, t.highlights, t.includes, t.excludes, t.notes, t.booking_info, t.refund_policy,
+               t.sort_order, t.status, t.view_count, t.booking_count, t.create_time, t.update_time, t.is_deleted,
+               d.name AS destination_name
+        FROM tour t
+        LEFT JOIN destination d ON t.destination_id = d.id AND d.is_deleted = 0
+        WHERE t.id = #{id} AND t.is_deleted = 0
+    </select>
+
+    <select id="selectAllActive" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM tour
+        WHERE status = 1 AND is_deleted = 0
+        ORDER BY sort_order ASC, id DESC
+    </select>
+
+    <select id="selectByDestinationId" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM tour
+        WHERE destination_id = #{destinationId} AND status = 1 AND is_deleted = 0
+        ORDER BY sort_order ASC
+    </select>
+
+    <select id="selectByPriceRange" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM tour
+        WHERE price BETWEEN #{minPrice} AND #{maxPrice} 
+        AND status = 1 AND is_deleted = 0
+        ORDER BY price ASC
+    </select>
+
+    <select id="search" resultMap="BaseResultMap">
+        SELECT t.id, t.destination_id, t.title, t.subtitle, t.description, t.price, t.original_price,
+               t.image, t.images, t.duration, t.duration_days, t.group_size, t.min_group_size, t.max_group_size,
+               t.rating, t.review_count, t.highlights, t.includes, t.excludes, t.notes, t.booking_info, t.refund_policy,
+               t.sort_order, t.status, t.view_count, t.booking_count, t.create_time, t.update_time, t.is_deleted,
+               d.name AS destination_name
+        FROM tour t
+        LEFT JOIN destination d ON t.destination_id = d.id AND d.is_deleted = 0
+        WHERE (t.title LIKE CONCAT('%', #{keyword}, '%')
+            OR t.subtitle LIKE CONCAT('%', #{keyword}, '%')
+            OR t.description LIKE CONCAT('%', #{keyword}, '%')
+            OR d.name LIKE CONCAT('%', #{keyword}, '%'))
+        AND t.status = 1 AND t.is_deleted = 0
+        ORDER BY t.sort_order ASC, t.rating DESC
+    </select>
+
+    <select id="selectHotTours" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM tour
+        WHERE status = 1 AND is_deleted = 0
+        ORDER BY booking_count DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectRecommendedTours" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM tour
+        WHERE status = 1 AND is_deleted = 0
+        ORDER BY rating DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectFeaturedTours" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM tour
+        WHERE status = 1 AND is_deleted = 0
+        ORDER BY sort_order ASC, rating DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectByDurationDays" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM tour
+        WHERE duration_days = #{days} AND status = 1 AND is_deleted = 0
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO tour (destination_id, title, subtitle, description, price, original_price,
+            image, images, duration, duration_days, group_size, min_group_size, max_group_size,
+            rating, highlights, includes, excludes, notes, booking_info, refund_policy,
+            sort_order, status)
+        VALUES (#{destinationId}, #{title}, #{subtitle}, #{description}, #{price}, #{originalPrice},
+            #{image}, #{images}, #{duration}, #{durationDays}, #{groupSize}, #{minGroupSize}, #{maxGroupSize},
+            #{rating}, #{highlights}, #{includes}, #{excludes}, #{notes}, #{bookingInfo}, #{refundPolicy},
+            #{sortOrder}, #{status})
+    </insert>
+
+    <update id="update">
+        UPDATE tour
+        <set>
+            <if test="destinationId != null">destination_id = #{destinationId},</if>
+            <if test="title != null">title = #{title},</if>
+            <if test="subtitle != null">subtitle = #{subtitle},</if>
+            <if test="description != null">description = #{description},</if>
+            <if test="price != null">price = #{price},</if>
+            <if test="originalPrice != null">original_price = #{originalPrice},</if>
+            <if test="image != null">image = #{image},</if>
+            <if test="images != null">images = #{images},</if>
+            <if test="duration != null">duration = #{duration},</if>
+            <if test="durationDays != null">duration_days = #{durationDays},</if>
+            <if test="groupSize != null">group_size = #{groupSize},</if>
+            <if test="minGroupSize != null">min_group_size = #{minGroupSize},</if>
+            <if test="maxGroupSize != null">max_group_size = #{maxGroupSize},</if>
+            <if test="rating != null">rating = #{rating},</if>
+            <if test="reviewCount != null">review_count = #{reviewCount},</if>
+            <if test="highlights != null">highlights = #{highlights},</if>
+            <if test="includes != null">includes = #{includes},</if>
+            <if test="excludes != null">excludes = #{excludes},</if>
+            <if test="notes != null">notes = #{notes},</if>
+            <if test="bookingInfo != null">booking_info = #{bookingInfo},</if>
+            <if test="refundPolicy != null">refund_policy = #{refundPolicy},</if>
+            <if test="sortOrder != null">sort_order = #{sortOrder},</if>
+            <if test="status != null">status = #{status},</if>
+            <if test="viewCount != null">view_count = #{viewCount},</if>
+            <if test="bookingCount != null">booking_count = #{bookingCount},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
+
+    <update id="deleteById">
+        UPDATE tour SET is_deleted = 1 WHERE id = #{id}
+    </update>
+
+    <update id="incrementViewCount">
+        UPDATE tour SET view_count = view_count + 1 WHERE id = #{id}
+    </update>
+
+    <update id="incrementBookingCount">
+        UPDATE tour SET booking_count = booking_count + 1 WHERE id = #{id}
+    </update>
+
+    <select id="selectTourItinerary" resultType="com.yviang.gobeyond.entity.Itinerary">
+        SELECT id, tour_id AS tourId, day_number AS dayNumber, title, content, meals, accommodation,
+               scenic_spots AS scenicSpots, activities, tips, images, sort_order AS sortOrder,
+               create_time AS createTime, update_time AS updateTime
+        FROM itinerary
+        WHERE tour_id = #{tourId}
+        ORDER BY day_number ASC
+    </select>
+
+    <sql id="TourQueryWhere">
+        WHERE t.status = 1 AND t.is_deleted = 0
+        <if test="query.keyword != null and query.keyword != ''">
+            AND (
+                t.title LIKE CONCAT('%', #{query.keyword}, '%')
+                OR t.subtitle LIKE CONCAT('%', #{query.keyword}, '%')
+                OR t.description LIKE CONCAT('%', #{query.keyword}, '%')
+                OR d.name LIKE CONCAT('%', #{query.keyword}, '%')
+                OR d.province LIKE CONCAT('%', #{query.keyword}, '%')
+                OR d.city LIKE CONCAT('%', #{query.keyword}, '%')
+            )
+        </if>
+        <if test="query.destinationId != null">
+            AND t.destination_id = #{query.destinationId}
+        </if>
+        <if test="query.tagId != null">
+            AND EXISTS (
+                SELECT 1 FROM tour_tag tt
+                WHERE tt.tour_id = t.id AND tt.tag_id = #{query.tagId}
+            )
+        </if>
+        <if test="query.minPrice != null">
+            AND t.price &gt;= #{query.minPrice}
+        </if>
+        <if test="query.maxPrice != null">
+            AND t.price &lt;= #{query.maxPrice}
+        </if>
+        <if test="query.minDays != null">
+            AND t.duration_days &gt;= #{query.minDays}
+        </if>
+        <if test="query.maxDays != null">
+            AND t.duration_days &lt;= #{query.maxDays}
+        </if>
+    </sql>
+
+    <select id="queryActiveTours" resultMap="BaseResultMap">
+        SELECT t.id, t.destination_id, t.title, t.subtitle, t.description, t.price, t.original_price,
+               t.image, t.images, t.duration, t.duration_days, t.group_size, t.min_group_size, t.max_group_size,
+               t.rating, t.review_count, t.highlights, t.includes, t.excludes, t.notes, t.booking_info, t.refund_policy,
+               t.sort_order, t.status, t.view_count, t.booking_count, t.create_time, t.update_time, t.is_deleted,
+               d.name AS destination_name
+        FROM tour t
+        LEFT JOIN destination d ON t.destination_id = d.id AND d.is_deleted = 0
+        <include refid="TourQueryWhere"/>
+        <choose>
+            <when test="query.sort == 'price_asc' or query.sort == 'priceAsc'">
+                ORDER BY t.price ASC, t.id DESC
+            </when>
+            <when test="query.sort == 'price_desc' or query.sort == 'priceDesc'">
+                ORDER BY t.price DESC, t.id DESC
+            </when>
+            <when test="query.sort == 'rating_desc' or query.sort == 'rating'">
+                ORDER BY t.rating DESC, t.booking_count DESC, t.id DESC
+            </when>
+            <when test="query.sort == 'sales_desc' or query.sort == 'sales'">
+                ORDER BY t.booking_count DESC, t.rating DESC, t.id DESC
+            </when>
+            <when test="query.sort == 'newest'">
+                ORDER BY t.create_time DESC, t.id DESC
+            </when>
+            <otherwise>
+                ORDER BY t.sort_order ASC, t.rating DESC, t.id DESC
+            </otherwise>
+        </choose>
+        LIMIT #{query.safeSize} OFFSET #{query.offset}
+    </select>
+
+    <select id="countActiveTours" resultType="long">
+        SELECT COUNT(*)
+        FROM tour t
+        LEFT JOIN destination d ON t.destination_id = d.id AND d.is_deleted = 0
+        <include refid="TourQueryWhere"/>
+    </select>
+
+</mapper>

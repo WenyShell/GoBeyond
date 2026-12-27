@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yviang.gobeyond.mapper.TagMapper">
+
+    <resultMap id="TagResultMap" type="com.yviang.gobeyond.entity.Tag">
+        <id property="id" column="id"/>
+        <result property="name" column="name"/>
+        <result property="type" column="type"/>
+        <result property="color" column="color"/>
+        <result property="sortOrder" column="sort_order"/>
+        <result property="createTime" column="create_time"/>
+    </resultMap>
+
+    <select id="selectById" resultMap="TagResultMap">
+        SELECT id, name, type, color, sort_order, create_time
+        FROM tag
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByType" resultMap="TagResultMap">
+        SELECT id, name, type, color, sort_order, create_time
+        FROM tag
+        WHERE LOWER(type) = LOWER(#{type})
+        ORDER BY sort_order ASC, id ASC
+    </select>
+
+    <select id="selectByNameAndType" resultMap="TagResultMap">
+        SELECT id, name, type, color, sort_order, create_time
+        FROM tag
+        WHERE name = #{name} AND LOWER(type) = LOWER(#{type})
+        LIMIT 1
+    </select>
+
+    <select id="selectDestinationTags" resultMap="TagResultMap">
+        SELECT DISTINCT t.id, t.name, t.type, t.color, t.sort_order, t.create_time
+        FROM tag t
+        JOIN destination_tag dt ON t.id = dt.tag_id
+        WHERE LOWER(t.type) = 'destination'
+        ORDER BY t.sort_order ASC, t.id ASC
+    </select>
+
+    <select id="selectTourTags" resultMap="TagResultMap">
+        SELECT DISTINCT t.id, t.name, t.type, t.color, t.sort_order, t.create_time
+        FROM tag t
+        JOIN tour_tag tt ON t.id = tt.tag_id
+        WHERE LOWER(t.type) = 'tour'
+        ORDER BY t.sort_order ASC, t.id ASC
+    </select>
+
+    <select id="selectAllTags" resultMap="TagResultMap">
+        SELECT id, name, type, color, sort_order, create_time
+        FROM tag
+        ORDER BY sort_order ASC, id ASC
+    </select>
+
+    <select id="selectByDestinationId" resultMap="TagResultMap">
+        SELECT t.id, t.name, t.type, t.color, t.sort_order, t.create_time
+        FROM tag t
+        INNER JOIN destination_tag dt ON t.id = dt.tag_id
+        WHERE dt.destination_id = #{destinationId}
+        ORDER BY t.sort_order ASC, t.id ASC
+    </select>
+
+    <select id="selectByTourId" resultMap="TagResultMap">
+        SELECT t.id, t.name, t.type, t.color, t.sort_order, t.create_time
+        FROM tag t
+        INNER JOIN tour_tag tt ON t.id = tt.tag_id
+        WHERE tt.tour_id = #{tourId}
+        ORDER BY t.sort_order ASC, t.id ASC
+    </select>
+
+</mapper>
