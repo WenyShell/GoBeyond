@@ -7,40 +7,35 @@ import com.yviang.gobeyond.entity.User;
 import com.yviang.gobeyond.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.AsyncHandlerInterceptor;
 
 import java.io.PrintWriter;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
- * 全局 JWT 认证与可选鉴权拦截器。
+ * 全局 JWT 认证、管理员边界与可选鉴权拦截器。
  *
  * <p><b>鉴权优先级与安全语义</b>（按 {@link #preHandle} 执行顺序）：</p>
  * <ol>
- *   <li>入口首行无条件执行 {@link UserContext#clear()} 防御性清理，确保复用线程绝不继承前序请求身份；</li>
+ *   <li>入口首行无条件执行 {@link UserContext#clear()}，确保复用线程绝不继承前序请求身份；</li>
  *   <li>放行 CORS 预检 {@code OPTIONS} 请求；</li>
- *   <li><b>推荐与线路可选鉴权白名单</b>（优先于公开只读放行）：允许匿名访问，若携带有效 Bearer Token
- *       则自动绑定 {@link UserContext}，缺失、无效/过期或用户不可用时显式清空并静默降级为匿名态；</li>
- *   <li><b>公开只读与认证入口白名单</b>：按 HTTP Method 精确匹配，严禁放行非公开写操作；</li>
- *   <li><b>AI 助理可选鉴权白名单</b>：同样支持有效 Token 绑定上下文、无效 Token 显式清空并静默匿名；</li>
- *   <li><b>严格鉴权路径</b>（如个人资料、订单、咨询、收藏、偏好设置、AI 写操作确认）：必须携带有效且启用状态的
- *       Bearer Token，否则返回 HTTP 401 JSON 响应。</li>
+ *   <li>推荐与线路可选鉴权白名单：匿名可用，携带有效 Bearer Token 时绑定 {@link UserContext}；</li>
+ *   <li>精确公开白名单：按 HTTP Method 匹配登录/注册/找回密码入口及公开只读资源；</li>
+ *   <li>AI 助理可选鉴权白名单（仅 {@code POST /api/ai/chat} 与 {@code POST /api/ai/chat/stream}）：匿名可用；</li>
+ *   <li>严格鉴权路径：校验 Bearer Token 与用户启用状态，再对管理员边界校验 {@code user.getRole() == 1}，
+ *       未登录/无效令牌统一 HTTP 401 + {@code code: 401}，已登录非管理员统一 HTTP 403 + {@code code: 403}。</li>
  * </ol>
  *
- * <p><b>线程安全与异步 SSE 清理契约</b>：实现 {@link AsyncHandlerInterceptor}，形成三层 {@code ThreadLocal} 清理防线：</p>
- * <ul>
- *   <li>{@link #preHandle} 入口首行先清理，避免任何历史残留污染当前请求；</li>
- *   <li>{@link #afterConcurrentHandlingStarted} 在 Spring MVC 异步请求（如 {@code POST /api/ai/chat/stream}
- *       返回 {@code SseEmitter}）交出初始 Servlet 工作线程前立即清理 {@link UserContext}，
- *       防止因异步分发跳过初始线程 {@link #afterCompletion} 而引发跨用户身份串号；</li>
- *   <li>{@link #afterCompletion} 在同步请求完成或异步最终派发结束时兜底清理 {@link UserContext}。</li>
- * </ul>
+ * <p><b>已确认授权边界</b>：4 个 {@code /api/ai/config*} 入口由本拦截器强制 {@code role=1}；
+ * {@code DELETE /api/ai/sessions/**}、{@code POST /api/ai/actions/confirm-order}、
+ * {@code POST /api/ai/actions/confirm-inquiry} 必须登录；找回密码仅精确放行 {@code send-code} 与 {@code reset}。</p>
+ *
+ * <p><b>线程安全与异步 SSE 清理契约</b>：实现 {@link AsyncHandlerInterceptor}，通过
+ * {@code preHandle} 入口清理、{@code afterConcurrentHandlingStarted} 异步交出初始线程时清理、
+ * {@code afterCompletion} 最终兜底清理三层防线，杜绝 {@code ThreadLocal} 跨用户串号。</p>
  */
-@Component
-@RequiredArgsConstructor
 public class AuthInterceptor implements AsyncHandlerInterceptor {
 
     private static final String SIMILAR_TOUR_PREFIX = "/api/recommendations/similar/";
@@ -67,43 +62,54 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
             "/images"
     );
 
+    /** 4 个 AI 配置管理入口由共享拦截器强制要求管理员角色（role=1）。 */
+    private static final Set<String> ADMIN_METHOD_PATHS = Set.of(
+            "GET /api/ai/config",
+            "PUT /api/ai/config",
+            "POST /api/ai/config/reset",
+            "POST /api/ai/config/test"
+    );
+
     private final UserService userService;
     private final ObjectMapper objectMapper;
+    private final String adminPathPrefix;
 
-    /**
-     * 请求前置鉴权拦截：入口首行防御性清理 {@link UserContext}，再按优先级执行可选鉴权、公开白名单放行或严格 JWT 校验。
-     *
-     * @param request  HTTP 请求对象
-     * @param response HTTP 响应对象
-     * @param handler  目标处理器
-     * @return {@code true} 放行，{@code false} 拦截并已写入 401 响应体
-     * @throws Exception 响应写出异常
-     */
+    public AuthInterceptor(UserService userService,
+                           ObjectMapper objectMapper,
+                           String adminPathPrefix) {
+        this.userService = userService;
+        this.objectMapper = objectMapper;
+        this.adminPathPrefix = normalizePath(adminPathPrefix);
+    }
+
+    /** 兼容历史单元测试的构造方式，采用默认管理员路径前缀 {@code /api/admin/}。 */
+    public AuthInterceptor(UserService userService, ObjectMapper objectMapper) {
+        this(userService, objectMapper, "/api/admin/");
+    }
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
-        // 无条件防御性清理 ThreadLocal，确保复用线程绝不继承上一请求的登录身份
         UserContext.clear();
 
         String method = request.getMethod();
-        // 跨域预检请求直接放行
         if ("OPTIONS".equalsIgnoreCase(method)) {
             return true;
         }
 
         String normalizedPath = normalizePath(request.getRequestURI());
 
-        // 1. 推荐系统与个性化线路可选鉴权白名单（必须位于 isPublicEndpoint 之前，确保 GET /api/tours 与 /api/tours/recommended 能绑定登录画像）
+        // 1. 推荐与线路可选鉴权：必须位于公开只读放行之前，以保证 GET /api/tours 等能绑定登录画像
         if (isOptionalAuthRecommendationEndpoint(method, normalizedPath)) {
             tryBindOptionalUser(request);
             return true;
         }
 
-        // 2. 精确白名单放行（区分 HTTP Method，绝不放行非公开写操作）
+        // 2. 精确公开白名单：区分 HTTP Method，绝不放行非公开写操作
         if (isPublicEndpoint(method, normalizedPath)) {
             return true;
         }
 
-        // 3. AI 可选鉴权路径：允许匿名访问；若携带有效 Bearer Token 则绑定 UserContext，无效/过期 Token 静默按匿名处理
+        // 3. AI 可选鉴权（配置管理入口不在此列，受管理员边界强控）
         if (isOptionalAuthAiEndpoint(method, normalizedPath)) {
             tryBindOptionalUser(request);
             return true;
@@ -115,45 +121,49 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
             writeErrorResponse(response, 401, "请先登录");
             return false;
         }
-
         if (!JwtUtil.validateToken(token)) {
             writeErrorResponse(response, 401, "token已过期或无效");
             return false;
         }
 
         Long userId = JwtUtil.getUserIdFromToken(token);
-        if (userId != null) {
-            User user = userService.getById(userId);
-            if (user != null && Integer.valueOf(1).equals(user.getStatus())) {
-                UserContext.set(user);
-                return true;
-            }
+        User user = userId == null ? null : userService.getById(userId);
+        if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
+            writeErrorResponse(response, 401, "用户不存在或已被禁用");
+            return false;
         }
 
-        writeErrorResponse(response, 401, "用户不存在或已被禁用");
-        return false;
+        // 5. 管理员边界：明确校验 role == 1，未登录已在上一步 401，登录态非管理员统一 403
+        if (isAdminEndpoint(method, normalizedPath) && !(user.getRole() != null && user.getRole() == 1)) {
+            writeErrorResponse(response, 403, "需要管理员权限");
+            return false;
+        }
+
+        UserContext.set(user);
+        return true;
     }
 
-    /**
-     * Spring MVC 异步请求（如 SSE {@code SseEmitter} 流式响应）交出初始 Servlet 工作线程时立即清理
-     * {@link UserContext}，防止因异步分发不触发初始线程 {@link #afterCompletion} 而导致跨用户身份串号。
-     */
     @Override
-    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) {
         UserContext.clear();
     }
 
-    /**
-     * 同步请求完成或异步请求最终派发完成后强制清理当前线程的 {@link UserContext}，避免线程池复用泄漏上下文。
-     */
     @Override
-    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) throws Exception {
+    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         UserContext.clear();
     }
 
-    /**
-     * 判断是否为推荐与线路精准可选鉴权端点（仅精确放行指定 Method 与路径，不含偏好设置与收藏写接口）。
-     */
+    private boolean isAdminEndpoint(String method, String path) {
+        String normalizedMethod = method == null ? "" : method.toUpperCase(Locale.ROOT);
+        // HEAD 由 Spring MVC 自动映射到 GET 处理器，必须与 GET 适用同一管理员边界
+        boolean adminAiConfig = ("GET".equals(normalizedMethod) && (path.equals("/api/ai/config") || path.startsWith("/api/ai/config/")))
+                || ("HEAD".equals(normalizedMethod) && (path.equals("/api/ai/config") || path.startsWith("/api/ai/config/")));
+        return ADMIN_METHOD_PATHS.contains(normalizedMethod + " " + path)
+                || adminAiConfig
+                || (!adminPathPrefix.isEmpty()
+                    && (path.equals(adminPathPrefix) || path.startsWith(adminPathPrefix + "/")));
+    }
+
     private boolean isOptionalAuthRecommendationEndpoint(String method, String path) {
         if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) {
             return "/api/recommendations/personalized".equals(path)
@@ -168,17 +178,10 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
         return false;
     }
 
-    /**
-     * 判断是否为免登录公开端点（区分 POST 认证入口与 GET/HEAD 只读公开资源）。
-     */
     private boolean isPublicEndpoint(String method, String path) {
         if ("POST".equalsIgnoreCase(method)) {
-            if (PUBLIC_POST_EXACT_PATHS.contains(path)) {
-                return true;
-            }
-            return path.startsWith("/api/users/forgot-password/");
+            return PUBLIC_POST_EXACT_PATHS.contains(path);
         }
-
         if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) {
             if (PUBLIC_GET_EXACT_PATHS.contains(path)) {
                 return true;
@@ -189,36 +192,15 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
                 }
             }
         }
-
         return false;
     }
 
-    /**
-     * 判断是否为 AI 助理可选鉴权端点（注意：confirm-order / confirm-inquiry 不在此列，受严格鉴权保护）。
-     */
     private boolean isOptionalAuthAiEndpoint(String method, String path) {
-        if ("POST".equalsIgnoreCase(method)) {
-            return "/api/ai/chat".equals(path)
-                    || "/api/ai/chat/stream".equals(path)
-                    || "/api/ai/config/test".equals(path)
-                    || "/api/ai/config/reset".equals(path);
-        }
-        if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) {
-            return "/api/ai/config".equals(path);
-        }
-        if ("PUT".equalsIgnoreCase(method)) {
-            return "/api/ai/config".equals(path);
-        }
-        if ("DELETE".equalsIgnoreCase(method)) {
-            return path.startsWith("/api/ai/sessions/") && path.length() > "/api/ai/sessions/".length();
-        }
-        return false;
+        // 仅 /chat 与 /chat/stream 保留可选鉴权；DELETE /api/ai/sessions/** 与两步确认入口一律要求登录
+        return "POST".equalsIgnoreCase(method)
+                && ("/api/ai/chat".equals(path) || "/api/ai/chat/stream".equals(path));
     }
 
-    /**
-     * 尝试解析 Bearer Token 并绑定启用状态的用户至 {@link UserContext}；
-     * 无 Token、Token 无效/过期、用户不存在/被禁用或查询异常时均显式执行 {@link UserContext#clear()} 并静默降级为匿名态。
-     */
     private void tryBindOptionalUser(HttpServletRequest request) {
         String token = getTokenFromRequest(request);
         if (token == null) {
@@ -240,7 +222,6 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
             }
             UserContext.clear();
         } catch (Exception ignored) {
-            // 可选鉴权接口遇到无效、过期或查询异常 Token 时显式清空上下文并静默按匿名处理，不中断请求
             UserContext.clear();
         }
     }
@@ -257,7 +238,7 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
 
     private String getTokenFromRequest(HttpServletRequest request) {
         String token = request.getHeader("Authorization");
-        if (token != null && token.startsWith("Bearer ")) {
+        if (token != null && token.regionMatches(true, 0, "Bearer ", 0, 7)) {
             String extracted = token.substring(7).trim();
             return extracted.isEmpty() ? null : extracted;
         }
@@ -267,11 +248,9 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
     private void writeErrorResponse(HttpServletResponse response, int code, String message) throws Exception {
         response.setContentType("application/json;charset=UTF-8");
         response.setStatus(code);
-
         Result<?> result = Result.error(code, message);
         PrintWriter writer = response.getWriter();
         writer.write(objectMapper.writeValueAsString(result));
         writer.flush();
-        writer.close();
     }
 }

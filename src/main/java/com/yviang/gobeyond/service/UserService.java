@@ -48,7 +48,21 @@ public interface UserService {
     void sendResetPasswordCode(String email);
 
     /**
+     * 携带客户端 IP 发送重置密码验证码，用于 IP 维度频控
+     */
+    default void sendResetPasswordCode(String email, String clientIp) {
+        sendResetPasswordCode(email);
+    }
+
+    /**
      * 重置密码
      */
     boolean resetPassword(String email, String code, String newPassword);
+
+    /**
+     * 携带客户端 IP 重置密码，用于错误尝试频控
+     */
+    default boolean resetPassword(String email, String code, String newPassword, String clientIp) {
+        return resetPassword(email, code, newPassword);
+    }
 }

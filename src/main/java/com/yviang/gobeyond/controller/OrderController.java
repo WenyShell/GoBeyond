@@ -19,7 +19,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/orders")
 @RequiredArgsConstructor
-@CrossOrigin
+
 public class OrderController {
 
     private final OrderService orderService;

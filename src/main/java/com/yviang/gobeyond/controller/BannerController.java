@@ -14,7 +14,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/banners")
 @RequiredArgsConstructor
-@CrossOrigin
+
 public class BannerController {
 
     private final BannerService bannerService;

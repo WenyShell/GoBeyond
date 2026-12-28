@@ -2,17 +2,26 @@ package com.yviang.gobeyond.service.impl;
 
 import com.yviang.gobeyond.common.JwtUtil;
 import com.yviang.gobeyond.common.PasswordUtil;
+import com.yviang.gobeyond.common.SecurityRateLimiter;
 import com.yviang.gobeyond.dto.LoginRequest;
 import com.yviang.gobeyond.dto.LoginResponse;
 import com.yviang.gobeyond.dto.RegisterRequest;
 import com.yviang.gobeyond.entity.User;
+import com.yviang.gobeyond.exception.BadRequestException;
+import com.yviang.gobeyond.exception.ConflictException;
+import com.yviang.gobeyond.exception.NotFoundException;
+import com.yviang.gobeyond.exception.TooManyRequestsException;
+import com.yviang.gobeyond.exception.UnauthorizedException;
+import com.yviang.gobeyond.exception.WriteRejectedException;
 import com.yviang.gobeyond.mapper.UserMapper;
 import com.yviang.gobeyond.service.EmailService;
 import com.yviang.gobeyond.service.UserService;
 import com.yviang.gobeyond.service.VerificationCodeService;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 
 /**
@@ -27,7 +36,6 @@ import java.time.LocalDateTime;
  * </ul>
  */
 @Service
-@RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
 
     /**
@@ -38,10 +46,45 @@ public class UserServiceImpl implements UserService {
     private static final int MAX_PHONE_LENGTH = 20;
     private static final int MAX_REAL_NAME_LENGTH = 50;
     private static final int MAX_ID_CARD_LENGTH = 18;
+    private static final Duration SEND_WINDOW = Duration.ofHours(1);
+    private static final Duration RESET_WINDOW = Duration.ofMinutes(15);
 
     private final UserMapper userMapper;
     private final EmailService emailService;
     private final VerificationCodeService verificationCodeService;
+    private final SecurityRateLimiter rateLimiter;
+    private final Duration sendCooldown;
+    private final int sendMaxPerHour;
+    private final int ipMaxPerHour;
+    private final int resetMaxWrongAttempts;
+
+    @Autowired
+    public UserServiceImpl(
+            UserMapper userMapper,
+            EmailService emailService,
+            VerificationCodeService verificationCodeService,
+            SecurityRateLimiter rateLimiter,
+            @Value("${gobeyond.security.forgot-password.send-cooldown-seconds:60}") long sendCooldownSeconds,
+            @Value("${gobeyond.security.forgot-password.send-max-per-hour:5}") int sendMaxPerHour,
+            @Value("${gobeyond.security.forgot-password.ip-max-per-hour:20}") int ipMaxPerHour,
+            @Value("${gobeyond.security.forgot-password.reset-max-wrong-attempts:5}") int resetMaxWrongAttempts) {
+        this.userMapper = userMapper;
+        this.emailService = emailService;
+        this.verificationCodeService = verificationCodeService;
+        this.rateLimiter = rateLimiter;
+        this.sendCooldown = Duration.ofSeconds(sendCooldownSeconds);
+        this.sendMaxPerHour = sendMaxPerHour;
+        this.ipMaxPerHour = ipMaxPerHour;
+        this.resetMaxWrongAttempts = resetMaxWrongAttempts;
+    }
+
+    /** 兼容既有单元测试的三参构造器，使用本地默认频控阈值。 */
+    public UserServiceImpl(UserMapper userMapper,
+                           EmailService emailService,
+                           VerificationCodeService verificationCodeService) {
+        this(userMapper, emailService, verificationCodeService, new SecurityRateLimiter(1000),
+                60, 5, 20, 5);
+    }
 
     /**
      * 校验用户名密码与账号启用状态，签发 JWT 并刷新最后登录时间。
@@ -89,30 +132,30 @@ public class UserServiceImpl implements UserService {
     @Override
     public LoginResponse register(RegisterRequest registerRequest) {
         if (!registerRequest.getPassword().equals(registerRequest.getConfirmPassword())) {
-            throw new RuntimeException("两次输入的密码不一致");
+            throw new BadRequestException("两次输入的密码不一致");
         }
 
         // 归一化注册唯一字段，避免空白字符串写入唯一索引列导致误冲突
         String username = normalizeBlankToNull(registerRequest.getUsername());
         if (username == null) {
-            throw new RuntimeException("用户名不能为空");
+            throw new BadRequestException("用户名不能为空");
         }
 
         String email = normalizeBlankToNull(registerRequest.getEmail());
         if (email == null) {
-            throw new RuntimeException("邮箱不能为空");
+            throw new BadRequestException("邮箱不能为空");
         }
 
         String phone = normalizeBlankToNull(registerRequest.getPhone());
 
         if (userMapper.selectByUsername(username) != null) {
-            throw new RuntimeException("用户名已存在");
+            throw new ConflictException("用户名已存在");
         }
         if (userMapper.selectByEmail(email) != null) {
-            throw new RuntimeException("邮箱已被注册");
+            throw new ConflictException("邮箱已被注册");
         }
         if (phone != null && userMapper.selectByPhone(phone) != null) {
-            throw new RuntimeException("手机号已被注册");
+            throw new ConflictException("手机号已被注册");
         }
 
         User user = new User();
@@ -142,7 +185,7 @@ public class UserServiceImpl implements UserService {
             );
         }
 
-        throw new RuntimeException("注册失败，请稍后重试");
+        throw new WriteRejectedException("注册失败，请稍后重试");
     }
 
     /**
@@ -280,10 +323,10 @@ public class UserServiceImpl implements UserService {
     public boolean changePassword(Long userId, String oldPassword, String newPassword) {
         User user = userMapper.selectById(userId);
         if (user == null) {
-            throw new RuntimeException("用户不存在");
+            throw new NotFoundException("用户不存在");
         }
         if (!PasswordUtil.matches(oldPassword, user.getPassword())) {
-            throw new RuntimeException("原密码错误");
+            throw new UnauthorizedException("原密码错误");
         }
 
         User updateUser = new User();
@@ -294,40 +337,66 @@ public class UserServiceImpl implements UserService {
         return userMapper.update(updateUser) > 0;
     }
 
-    /**
-     * 向已注册邮箱签发并发送 6 位找回密码验证码。
-     *
-     * @param email 注册邮箱地址
-     * @throws RuntimeException 邮箱未注册时抛出
-     */
+    /** 向已注册邮箱签发并发送 6 位找回密码验证码（无客户端 IP 时降级为本地默认键）。 */
     @Override
     public void sendResetPasswordCode(String email) {
-        User user = userMapper.selectByEmail(email);
-        if (user == null) {
-            throw new RuntimeException("该邮箱未注册");
-        }
-        String code = verificationCodeService.generateCodeForEmail(email);
-        emailService.sendVerificationCode(email, code);
+        sendResetPasswordCode(email, "unknown");
     }
 
     /**
-     * 核验邮箱一次性验证码并重置密码，成功后发送安全提醒邮件。
+     * 按邮箱与客户端 IP 双重频控签发找回密码验证码；未注册邮箱同样消耗配额并返回成功，避免账号枚举。
      *
-     * @param email       注册邮箱
-     * @param code        6 位验证码
-     * @param newPassword 新明文密码
-     * @return 重置成功返回 {@code true}
-     * @throws RuntimeException 验证码无效/过期或用户不存在时抛出
+     * @throws TooManyRequestsException 触发冷却间隔或单位时间上限时抛出（HTTP 429）
      */
     @Override
-    public boolean resetPassword(String email, String code, String newPassword) {
-        if (!verificationCodeService.verifyCode(email, code)) {
-            throw new RuntimeException("验证码错误或已过期");
+    public void sendResetPasswordCode(String email, String clientIp) {
+        String normalizedEmail = normalizeBlankToNull(email);
+        if (normalizedEmail == null) {
+            throw new BadRequestException("请输入邮箱地址");
+        }
+        String ipKey = normalizeBlankToNull(clientIp) == null ? "unknown" : clientIp.trim();
+        if (!rateLimiter.tryAcquire("send:email:" + normalizedEmail, sendCooldown, sendMaxPerHour, SEND_WINDOW)) {
+            throw new TooManyRequestsException("发送过于频繁，请稍后再试");
+        }
+        if (!rateLimiter.tryAcquire("send:ip:" + ipKey, sendCooldown, ipMaxPerHour, SEND_WINDOW)) {
+            throw new TooManyRequestsException("请求过于频繁，请稍后再试");
         }
 
-        User user = userMapper.selectByEmail(email);
+        User user = userMapper.selectByEmail(normalizedEmail);
         if (user == null) {
-            throw new RuntimeException("用户不存在");
+            return;
+        }
+        String code = verificationCodeService.generateCodeForEmail(normalizedEmail);
+        emailService.sendVerificationCode(normalizedEmail, code);
+    }
+
+    @Override
+    public boolean resetPassword(String email, String code, String newPassword) {
+        return resetPassword(email, code, newPassword, "unknown");
+    }
+
+    /**
+     * 核验一次性验证码并重置密码；错误尝试超限返回 429 并失效当前验证码。
+     */
+    @Override
+    public boolean resetPassword(String email, String code, String newPassword, String clientIp) {
+        String normalizedEmail = normalizeBlankToNull(email);
+        if (normalizedEmail == null || code == null || newPassword == null || newPassword.isBlank()) {
+            throw new BadRequestException("参数不完整");
+        }
+        String failKey = "reset:fail:" + normalizedEmail;
+        if (!rateLimiter.tryAcquire(failKey, Duration.ZERO, resetMaxWrongAttempts, RESET_WINDOW)) {
+            verificationCodeService.removeCode(normalizedEmail);
+            throw new TooManyRequestsException("验证码错误次数过多，请稍后重新获取");
+        }
+
+        if (!verificationCodeService.verifyCode(normalizedEmail, code)) {
+            throw new BadRequestException("验证码错误或已过期");
+        }
+
+        User user = userMapper.selectByEmail(normalizedEmail);
+        if (user == null) {
+            throw new NotFoundException("用户不存在");
         }
 
         User updateUser = new User();
@@ -337,7 +406,8 @@ public class UserServiceImpl implements UserService {
 
         boolean success = userMapper.update(updateUser) > 0;
         if (success) {
-            emailService.sendPasswordResetSuccess(email);
+            rateLimiter.reset(failKey);
+            emailService.sendPasswordResetSuccess(normalizedEmail);
         }
         return success;
     }

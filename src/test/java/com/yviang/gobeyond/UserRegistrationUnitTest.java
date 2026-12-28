@@ -5,6 +5,7 @@ import com.yviang.gobeyond.controller.UserController;
 import com.yviang.gobeyond.dto.LoginResponse;
 import com.yviang.gobeyond.dto.RegisterRequest;
 import com.yviang.gobeyond.entity.User;
+import com.yviang.gobeyond.exception.GlobalExceptionHandler;
 import com.yviang.gobeyond.mapper.UserMapper;
 import com.yviang.gobeyond.service.EmailService;
 import com.yviang.gobeyond.service.VerificationCodeService;
@@ -57,7 +58,9 @@ class UserRegistrationUnitTest {
     void setUp() {
         userService = new UserServiceImpl(userMapper, emailService, verificationCodeService);
         UserController controller = new UserController(userService, captchaUtil);
-        mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
 
         storedUsers = new ArrayList<>();
         idGenerator = new AtomicLong(1L);
@@ -264,9 +267,9 @@ class UserRegistrationUnitTest {
         mockMvc.perform(post("/api/users/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(user4DupPhonePayload))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(500))
-                .andExpect(jsonPath("$.message").value("注册失败：手机号已被注册"));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(409))
+                .andExpect(jsonPath("$.message").value("手机号已被注册"));
 
         assertEquals(3, storedUsers.size());
         assertNull(storedUsers.get(0).getPhone());

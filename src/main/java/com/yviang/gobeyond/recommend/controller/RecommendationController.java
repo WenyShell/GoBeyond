@@ -26,7 +26,7 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/recommendations")
 @RequiredArgsConstructor
-@CrossOrigin
+
 public class RecommendationController {
 
     private final RecommendationService recommendationService;

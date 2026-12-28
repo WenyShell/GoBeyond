@@ -83,10 +83,17 @@
         SELECT tt.tour_id AS target_id, t.id, t.name, t.type, t.color, t.sort_order, t.create_time
         FROM tag t
         INNER JOIN tour_tag tt ON t.id = tt.tag_id
-        WHERE tt.tour_id IN
-        <foreach collection="tourIds" item="tourId" open="(" separator="," close=")">
-            #{tourId}
-        </foreach>
+        <choose>
+            <when test="tourIds != null and tourIds.size() > 0">
+                WHERE tt.tour_id IN
+                <foreach collection="tourIds" item="tourId" open="(" separator="," close=")">
+                    #{tourId}
+                </foreach>
+            </when>
+            <otherwise>
+                WHERE 1 = 0
+            </otherwise>
+        </choose>
         ORDER BY tt.tour_id ASC, t.sort_order ASC, t.id ASC
     </select>
 
@@ -94,10 +101,17 @@
         SELECT dt.destination_id AS target_id, t.id, t.name, t.type, t.color, t.sort_order, t.create_time
         FROM tag t
         INNER JOIN destination_tag dt ON t.id = dt.tag_id
-        WHERE dt.destination_id IN
-        <foreach collection="destinationIds" item="destId" open="(" separator="," close=")">
-            #{destId}
-        </foreach>
+        <choose>
+            <when test="destinationIds != null and destinationIds.size() > 0">
+                WHERE dt.destination_id IN
+                <foreach collection="destinationIds" item="destId" open="(" separator="," close=")">
+                    #{destId}
+                </foreach>
+            </when>
+            <otherwise>
+                WHERE 1 = 0
+            </otherwise>
+        </choose>
         ORDER BY dt.destination_id ASC, t.sort_order ASC, t.id ASC
     </select>
 
