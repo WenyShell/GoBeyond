@@ -618,7 +618,7 @@ onUnmounted(() => {
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   padding: 0 13px;
-  height: 42px;
+  height: 44px;
   transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
 }
 
@@ -639,7 +639,7 @@ onUnmounted(() => {
 }
 
 .filter-select-wrap select {
-  height: 42px;
+  height: 44px;
   min-width: 132px;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
@@ -698,7 +698,7 @@ onUnmounted(() => {
 
 .price-inputs input {
   width: 92px;
-  height: 32px;
+  height: 44px;
   border: 1px solid var(--border-light);
   border-radius: 6px;
   padding: 0 8px;
@@ -715,8 +715,9 @@ onUnmounted(() => {
 }
 
 .apply-mini-btn {
-  height: 32px;
-  padding: 0 12px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
   border-radius: 6px;
   border: 1px solid var(--brand-primary);
   background: var(--brand-primary-soft);
@@ -734,10 +735,15 @@ onUnmounted(() => {
 }
 
 .chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
   border: 1px solid var(--border-light);
   background: var(--bg-page);
   color: var(--text-regular);
-  padding: 5px 12px;
+  padding: 8px 14px;
   border-radius: var(--radius-pill);
   font-size: 0.82rem;
   cursor: pointer;
@@ -759,11 +765,13 @@ onUnmounted(() => {
 .chip-toggle-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  min-height: 44px;
   border: 1px dashed #d8d3c8;
   background: #ffffff;
   color: #1b4332;
-  padding: 5px 12px;
+  padding: 8px 14px;
   border-radius: 6px;
   font-size: 0.82rem;
   font-weight: 500;
@@ -996,10 +1004,14 @@ onUnmounted(() => {
 }
 
 .btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
   border: 1px solid var(--border-base);
   background: #fff;
   color: var(--text-regular);
-  padding: 6px 12px;
+  padding: 8px 14px;
   border-radius: var(--radius-pill);
   font-size: 0.82rem;
   font-weight: 600;
@@ -1012,10 +1024,15 @@ onUnmounted(() => {
 }
 
 .btn-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   border: none;
   background: var(--brand-gradient);
   color: #fff;
-  padding: 6px 14px;
+  padding: 8px 16px;
   border-radius: var(--radius-pill);
   font-size: 0.82rem;
   font-weight: 600;

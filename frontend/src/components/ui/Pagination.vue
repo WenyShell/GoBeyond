@@ -271,4 +271,18 @@ const handleJumper = () => {
   -webkit-appearance: none;
   margin: 0;
 }
+@media (max-width: 768px) {
+  .page-btn,
+  .page-ellipsis {
+    min-width: 44px;
+    height: 44px;
+  }
+  .jumper-input {
+    height: 44px;
+  }
+  .custom-pagination {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
 </style>

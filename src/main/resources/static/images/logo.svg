@@ -1,0 +1,26 @@
+<svg width="150" height="50" viewBox="0 0 150 50" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="logoGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#667eea;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#764ba2;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- 山峰图标 -->
+  <g transform="translate(5, 10)">
+    <!-- 远山 -->
+    <path d="M5 25 L15 10 L25 25 Z" fill="url(#logoGradient)" opacity="0.6"/>
+    <!-- 近山 -->
+    <path d="M15 25 L25 5 L35 25 Z" fill="url(#logoGradient)"/>
+    <!-- 太阳 -->
+    <circle cx="28" cy="12" r="4" fill="#f59e0b"/>
+  </g>
+  
+  <!-- 品牌文字 -->
+  <text x="50" y="28" font-family="Arial, sans-serif" font-size="16" font-weight="bold" fill="#333">
+    GoBeyond
+  </text>
+  <text x="50" y="42" font-family="Arial, sans-serif" font-size="10" fill="#667eea">
+    去远方
+  </text>
+</svg>

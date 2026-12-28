@@ -433,6 +433,8 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  /* 横图在 440px 头图中会被上下裁切，略抬高取景让山体/建筑/湖面主体留在画面中部。 */
+  object-position: center 42%;
 }
 
 .hero-scrim {
@@ -1033,6 +1035,17 @@ onUnmounted(() => {
   .food-grid,
   .pitfall-grid {
     grid-template-columns: 1fr;
+  }
+  .hero-section {
+    height: 360px;
+    padding-bottom: 32px;
+  }
+  .hero-desc {
+    font-size: 0.94rem;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
 }
 </style>

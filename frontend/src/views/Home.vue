@@ -17,7 +17,11 @@
       <div class="hero-overlay">
         <div class="container hero-inner">
           <div class="hero-copy">
-            <h1 class="hero-title">{{ activeSlide.title }}</h1>
+            <h1 class="hero-title">
+              <template v-for="(part, idx) in heroTitleParts" :key="idx">
+                <span class="hero-title-part">{{ part }}</span>{{ idx < heroTitleParts.length - 1 ? ' ' : '' }}
+              </template>
+            </h1>
             <p class="hero-subtitle">{{ activeSlide.subtitle }}</p>
           </div>
 
@@ -129,8 +133,8 @@
             <div></div><span></span>
           </div>
         </div>
-        <div v-else-if="recommendationItems.length" class="recommendation-layout">
-          <RecommendationCard v-for="item in recommendationItems" :key="item.id" :item="item" @select="reportRecommendationClick" />
+        <div v-else-if="recommendationCards.length" class="recommendation-layout">
+          <RecommendationCard v-for="item in recommendationCards" :key="item.id" :item="item" @select="reportRecommendationClick" />
         </div>
         <p v-else-if="recommendationFailed" class="recommendation-status">
           推荐暂时没能加载。<button type="button" class="travel-text-action" @click="fetchRecommendations()">重试</button>
@@ -262,7 +266,7 @@ import RecommendationCard from '@/components/RecommendationCard.vue'
 import { bannerApi, destinationApi, getPersonalizedRecommendations, reportRecommendationEvent, tourApi, tagApi } from '@/api'
 import { FALLBACK_TRAVEL_IMAGE, handleImageError, resolveImageUrl } from '@/utils/media'
 import { extractListAndTotal, formatGroupSize, normalizeDestination, normalizeTour } from '@/utils/normalize'
-import { normalizeRecommendations } from '@/utils/recommendations'
+import { dedupeRecommendationReasons, normalizeRecommendations } from '@/utils/recommendations'
 import { openTravelPreferences, preferenceGroups, preferenceParams, preferencesChanged, preferenceTag } from '@/utils/preferences'
 
 const router = useRouter()
@@ -292,7 +296,7 @@ const defaultBanners = [
   },
   {
     id: 'default-3',
-    image: '/images/banner/banner3.svg',
+    image: '/images/gobeyond/banner-jiangnan.jpg',
     title: '按自己的节奏，换一座城住几天',
     subtitle: '国内 10 余个当季目的地与在售小团，行程、住宿和费用全部透明公开。'
   }
@@ -317,6 +321,7 @@ const recommendationItems = computed(() => {
   const alternatives = featuredTours.value.filter(tour => !fallbackExcluded.value.includes(String(tour.id)))
   return (alternatives.length ? alternatives : featuredTours.value).slice(0, 3)
 })
+const recommendationCards = computed(() => dedupeRecommendationReasons(recommendationItems.value, recommendationResult.value.subtitle))
 
 async function fetchRecommendations(changeGroup = false) {
   const token = ++recommendationRequest
@@ -362,6 +367,14 @@ function reportRecommendationClick(item) {
 }
 
 const activeSlide = computed(() => carouselItems.value[currentSlide.value] || defaultBanners[0])
+
+// 中文标题按语义短语（空格与标点）切分并保持短语不拆词，避免“星球”等词被拦腰换行。
+const heroTitleParts = computed(() => {
+  const title = String(activeSlide.value?.title || '').trim()
+  if (!title) return []
+  const parts = title.match(/[^\s，,。！!？?；;：:、]+[，,。！!？?；;：:、]?/g) || [title]
+  return parts.map(part => part.trim()).filter(Boolean)
+})
 
 const quickTags = computed(() => {
   if (tagsList.value.length > 0) {
@@ -591,7 +604,13 @@ onUnmounted(() => {
   line-height: 1.24;
   margin-bottom: 10px;
   text-wrap: balance;
+  word-break: keep-all;
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.28);
+}
+
+.hero-title-part {
+  display: inline-block;
+  white-space: nowrap;
 }
 
 .hero-subtitle {
@@ -713,6 +732,9 @@ onUnmounted(() => {
 }
 
 .quick-text-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   border: none;
   background: transparent;
   color: rgba(250, 249, 246, 0.92);
@@ -1169,10 +1191,10 @@ onUnmounted(() => {
   .hero-section { height: auto; min-height: 500px; }
   .hero-overlay { position: relative; padding: 220px 0 28px; }
   .hero-track { position: absolute; inset: 0; }
-  .hero-title { font-size: clamp(1.6rem, 7vw, 2.1rem); }
+  .hero-title { font-size: clamp(1.4rem, 7vw, 2.1rem); }
   .hero-subtitle { font-size: 0.92rem; }
   .hero-quick-links { gap: 10px 14px; }
-  .quick-text-link { padding: 6px 0; }
+  .quick-text-link { padding: 8px 0; }
   .hero-search-bar {
     flex-direction: column;
     padding: 10px;

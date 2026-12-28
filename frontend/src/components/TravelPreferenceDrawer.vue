@@ -91,14 +91,14 @@ watch(() => props.open, async open => {
 .preferences-head { border-bottom: 1px solid var(--border-light); }
 .preferences-head h2 { font-size: 24px; }
 .preferences-head p { color: var(--text-secondary); margin-top: 4px; }
-.close { border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 24px; color: var(--text-regular); line-height: 1; padding: 4px 6px; }
+.close { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border: 0; background: transparent; cursor: pointer; font: inherit; font-size: 24px; color: var(--text-regular); line-height: 1; padding: 4px 6px; }
 .preference-groups { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 24px; }
 fieldset { border: 0; min-width: 0; margin-bottom: 23px; }
 legend { font-weight: 600; margin-bottom: 9px; }
 legend small { color: var(--text-secondary); font-weight: 400; margin-left: 5px; }
 .preference-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .preferences-actions { align-items: center; border-top: 1px solid var(--border-light); padding-bottom: max(20px, env(safe-area-inset-bottom)); }
-.save { border: 1px solid var(--brand-primary); border-radius: var(--radius-pill); background: var(--brand-primary); color: white; font: inherit; padding: 9px 16px; cursor: pointer; }
+.save { min-height: 44px; min-width: 44px; border: 1px solid var(--brand-primary); border-radius: var(--radius-pill); background: var(--brand-primary); color: white; font: inherit; padding: 9px 16px; cursor: pointer; }
 .preferences-enter-active, .preferences-leave-active { transition: opacity .22s ease; }
 .preferences-enter-active .preferences-panel, .preferences-leave-active .preferences-panel { transition: transform .22s var(--ease-out); }
 .preferences-enter-from, .preferences-leave-to { opacity: 0; }

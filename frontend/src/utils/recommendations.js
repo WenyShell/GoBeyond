@@ -51,3 +51,25 @@ export function normalizeRecommendations(data, normalize) {
     isPersonalized: data?.isPersonalized === true || data?.personalized === true
   }
 }
+
+
+/**
+ * 让同一组推荐卡片展示互不重复的副标题（推荐理由），优先沿用主理由，重复时回退到备用理由。
+ * @param {Array} items 已标准化的推荐卡片。
+ * @param {string} [subtitle] 区块副标题，与卡片副标题完全相同时跳过。
+ * @returns {Array} 返回副本，recommendReason 为去重后的文案（无可用文案时为空字符串）。
+ */
+export function dedupeRecommendationReasons(items = [], subtitle = '') {
+  const used = new Set()
+  const blocked = new Set()
+  const sectionSubtitle = typeof subtitle === 'string' ? subtitle.trim() : ''
+  if (sectionSubtitle) blocked.add(sectionSubtitle)
+  return (Array.isArray(items) ? items : []).map(item => {
+    const candidates = [item?.recommendReason, ...(Array.isArray(item?.reasons) ? item.reasons : [])]
+      .map(value => (typeof value === 'string' ? value.trim() : ''))
+      .filter(Boolean)
+    const picked = candidates.find(text => !used.has(text) && !blocked.has(text)) || ''
+    if (picked) used.add(picked)
+    return { ...item, recommendReason: picked }
+  })
+}

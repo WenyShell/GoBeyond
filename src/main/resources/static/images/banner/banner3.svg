@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 900" width="1920" height="900" role="img" aria-label="GoBeyond 去远方 山湖旅行插画">
+  <defs>
+    <linearGradient id="sky3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#dfe9e2" />
+      <stop offset="55%" stop-color="#f2e7d5" />
+      <stop offset="100%" stop-color="#e9c9a4" />
+    </linearGradient>
+    <linearGradient id="sun3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f6d9a8" />
+      <stop offset="100%" stop-color="#c87d32" stop-opacity="0.55" />
+    </linearGradient>
+    <linearGradient id="far3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#7fa99b" />
+      <stop offset="100%" stop-color="#446b60" />
+    </linearGradient>
+    <linearGradient id="mid3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2d6a4f" />
+      <stop offset="100%" stop-color="#1b4332" />
+    </linearGradient>
+    <linearGradient id="lake3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#b7d8cf" />
+      <stop offset="100%" stop-color="#5b9a8b" />
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="900" fill="url(#sky3)" />
+  <circle cx="1480" cy="250" r="108" fill="url(#sun3)" opacity="0.9" />
+  <g fill="#ffffff" opacity="0.55">
+    <ellipse cx="380" cy="190" rx="150" ry="30" />
+    <ellipse cx="500" cy="176" rx="100" ry="22" />
+    <ellipse cx="1080" cy="140" rx="130" ry="24" />
+  </g>
+  <path d="M0 560 L220 350 L390 470 L620 250 L860 470 L1080 320 L1320 500 L1560 360 L1920 560 L1920 900 L0 900 Z" fill="url(#far3)" opacity="0.85" />
+  <path d="M0 640 L240 470 L460 590 L720 420 L980 610 L1260 460 L1520 620 L1760 500 L1920 590 L1920 900 L0 900 Z" fill="url(#mid3)" />
+  <rect x="0" y="700" width="1920" height="200" fill="url(#lake3)" />
+  <g fill="#ffffff" opacity="0.28">
+    <rect x="680" y="742" width="520" height="6" rx="3" />
+    <rect x="760" y="782" width="360" height="6" rx="3" />
+    <rect x="860" y="820" width="220" height="6" rx="3" />
+  </g>
+  <g fill="#1b4332" opacity="0.9">
+    <path d="M210 700 L244 620 L278 700 Z" />
+    <path d="M250 700 L288 604 L326 700 Z" />
+    <path d="M1620 700 L1658 612 L1696 700 Z" />
+    <path d="M1668 700 L1712 590 L1756 700 Z" />
+  </g>
+</svg>

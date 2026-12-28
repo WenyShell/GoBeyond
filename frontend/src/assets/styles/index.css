@@ -127,12 +127,17 @@ img {
 }
 
 .travel-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
   border: 1px solid var(--border-base);
   border-radius: var(--radius-pill);
   background: var(--bg-page);
   color: var(--text-regular);
   font: inherit;
-  padding: 5px 12px;
+  padding: 8px 14px;
   cursor: pointer;
 }
 
@@ -203,4 +208,12 @@ img {
 
 @media (max-width: 768px) {
   .container { padding: 0 16px; }
+  /* 移动端所有文字按钮与胶囊保持 44×44 最小触控目标。 */
+  .travel-text-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
 }

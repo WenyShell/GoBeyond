@@ -136,6 +136,15 @@ const handleClick = (event) => {
   height: 32px;
 }
 
+@media (max-width: 768px) {
+  .custom-btn.btn-small,
+  .custom-btn.btn-default {
+    min-height: 44px;
+    min-width: 44px;
+    height: auto;
+  }
+}
+
 /* Type variants */
 .btn-default {
   background-color: #ffffff;

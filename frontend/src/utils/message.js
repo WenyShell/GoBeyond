@@ -272,8 +272,8 @@ style.textContent = `
   }
 
   .messagebox-close {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -336,8 +336,8 @@ style.textContent = `
   }
 
   .messagebox-btn {
-    min-height: 40px;
-    padding: 8px 20px;
+    min-height: 44px;
+    padding: 10px 20px;
     border: 1px solid #d6d1c4;
     border-radius: 8px;
     background: #ffffff;
@@ -360,21 +360,21 @@ style.textContent = `
   }
 
   .messagebox-btn-confirm {
-    background: #1b4332;
-    border-color: #1b4332;
+    background: #9a5a2c;
+    border-color: #9a5a2c;
     color: #faf9f6;
   }
 
   .messagebox-btn-confirm:hover,
   .messagebox-btn-confirm:focus-visible {
-    background: #2d6a4f;
-    border-color: #2d6a4f;
+    background: #7f4921;
+    border-color: #7f4921;
     color: #faf9f6;
   }
 
   @media (max-width: 480px) {
-    .messagebox-footer { flex-direction: column-reverse; }
-    .messagebox-btn { width: 100%; }
+    .messagebox-footer { flex-direction: row; }
+    .messagebox-btn { flex: 1 1 0; width: auto; padding: 10px 12px; }
   }
 
   /* 快速查看弹窗样式 */

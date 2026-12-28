@@ -306,11 +306,12 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   padding: 0 13px;
-  height: 42px;
+  height: 44px;
   transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
 }
 
@@ -329,7 +330,7 @@ onUnmounted(() => {
 }
 
 .filter-select {
-  height: 42px;
+  height: 44px;
   min-width: 132px;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
@@ -582,5 +583,7 @@ onUnmounted(() => {
 
 @media (max-width: 680px) {
   .dest-grid { grid-template-columns: 1fr; }
+  .filter-search { flex-basis: 100%; }
+  .filter-select { flex: 1 1 0; min-width: 0; }
 }
 </style>

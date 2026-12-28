@@ -29,7 +29,7 @@
             v-model="searchQuery"
             type="search"
             class="search-input"
-            placeholder="搜索目的地、主题或线路..."
+            :placeholder="searchPlaceholder"
             aria-label="搜索旅游线路"
           />
           <button type="submit" class="search-submit">搜索</button>
@@ -134,6 +134,8 @@ const dropdownVisible = ref(false)
 const mobileMenuOpen = ref(false)
 const isScrolled = ref(false)
 const logoLoadFailed = ref(false)
+const compactSearch = ref(false)
+let compactSearchQuery = null
 
 const isLoggedIn = ref(hasActiveSession())
 const username = ref(accountStorage.getItem('username') || '旅行家')
@@ -159,6 +161,12 @@ const syncAuthState = () => {
   const avatar = isLoggedIn.value ? readCachedAvatar(username.value) : ''
   if (avatar !== userAvatar.value) avatarBroken.value = false
   userAvatar.value = avatar
+}
+
+const searchPlaceholder = computed(() => (compactSearch.value ? '搜索目的地或线路...' : '搜索目的地、主题或线路...'))
+
+const syncCompactSearch = (event) => {
+  compactSearch.value = event.matches
 }
 
 const isNavActive = (path) => {
@@ -252,6 +260,12 @@ watch(
 )
 
 onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    compactSearchQuery = window.matchMedia('(max-width: 1120px)')
+    compactSearch.value = compactSearchQuery.matches
+    if (compactSearchQuery.addEventListener) compactSearchQuery.addEventListener('change', syncCompactSearch)
+    else compactSearchQuery.addListener(syncCompactSearch)
+  }
   window.addEventListener('storage', syncAuthState)
   window.addEventListener('auth-changed', syncAuthState)
   window.addEventListener('scroll', handleScroll, { passive: true })
@@ -259,6 +273,10 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (compactSearchQuery) {
+    if (compactSearchQuery.removeEventListener) compactSearchQuery.removeEventListener('change', syncCompactSearch)
+    else compactSearchQuery.removeListener(syncCompactSearch)
+  }
   window.removeEventListener('storage', syncAuthState)
   window.removeEventListener('auth-changed', syncAuthState)
   window.removeEventListener('scroll', handleScroll)
@@ -330,6 +348,10 @@ onUnmounted(() => {
 }
 
 .nav-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
   padding: 8px 16px;
   border-radius: var(--radius-pill);
   font-size: 0.94rem;
@@ -367,6 +389,7 @@ onUnmounted(() => {
   border-radius: 6px;
   padding: 3px 3px 3px 10px;
   width: 248px;
+  min-height: 44px;
   transition: border-color 0.2s ease, width 0.2s ease;
 }
 
@@ -400,6 +423,7 @@ onUnmounted(() => {
   color: #faf9f6;
   font-size: 0.8rem;
   font-weight: 500;
+  min-height: 36px;
   padding: 6px 12px;
   border-radius: 4px;
   cursor: pointer;
@@ -417,6 +441,11 @@ onUnmounted(() => {
 }
 
 .auth-login-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
   border: 1px solid #d8d3c8;
   background: #ffffff;
   color: var(--text-regular);
@@ -433,6 +462,11 @@ onUnmounted(() => {
 }
 
 .auth-register-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
   border: none;
   background: #1b4332;
   color: #faf9f6;
@@ -456,6 +490,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
   padding: 5px 12px 5px 6px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-light);
@@ -527,6 +562,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   color: var(--text-regular);
@@ -569,8 +605,10 @@ onUnmounted(() => {
   border: 1px solid var(--border-light);
   background: #fff;
   color: var(--text-primary);
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: var(--radius-sm);
   align-items: center;
   justify-content: center;
@@ -592,6 +630,8 @@ onUnmounted(() => {
 
 .mobile-search input {
   flex: 1;
+  min-width: 0;
+  min-height: 44px;
   border: 1px solid var(--border-light);
   border-radius: var(--radius-pill);
   padding: 8px 14px;
@@ -602,6 +642,8 @@ onUnmounted(() => {
   border: none;
   background: var(--brand-gradient);
   color: #fff;
+  min-height: 44px;
+  min-width: 44px;
   padding: 8px 16px;
   border-radius: var(--radius-pill);
   font-weight: 600;
@@ -615,6 +657,9 @@ onUnmounted(() => {
 }
 
 .mobile-nav-item {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   padding: 10px 14px;
   border-radius: var(--radius-sm);
   background: var(--bg-page);
@@ -630,17 +675,24 @@ onUnmounted(() => {
 
 @media (max-width: 1120px) {
   .global-search {
-    width: 200px;
+    width: 208px;
   }
   .global-search:focus-within {
-    width: 230px;
+    width: 224px;
+  }
+  .search-input {
+    font-size: 0.82rem;
+  }
+  .search-submit {
+    padding: 6px 9px;
   }
   .nav-item {
-    padding: 8px 12px;
+    padding: 8px 10px;
+    font-size: 0.9rem;
   }
 }
 
-@media (max-width: 920px) {
+@media (max-width: 1000px) {
   .nav-menu,
   .global-search {
     display: none;
