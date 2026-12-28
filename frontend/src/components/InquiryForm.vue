@@ -63,8 +63,9 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, useId } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { inquiryApi } from '@/api'
 import { Button, DatePicker } from '@/components/ui'
-import { inquiryHash, resolveInquiryReturn } from '@/router/inquiryReturn'
+import { clearAuthSession, inquiryHash, resolveInquiryReturn } from '@/router/inquiryReturn'
 import { createInquiryPayload, getInquiryResult, inquiryContentLimit, inquiryTypes } from '@/utils/inquiry'
+import { requestErrorMessage } from '@/utils/requestError'
 
 const props = defineProps({
   source: { type: String, default: '' },
@@ -146,6 +147,10 @@ async function submit() {
     try {
       response = await inquiryApi.submitInquiry(payload)
     } catch (error) {
+      if (!error.response) {
+        errorMessage.value = requestErrorMessage(error, '网络连接失败，请检查网络后重试')
+        return
+      }
       response = error.response
     }
     const result = getInquiryResult(response)
@@ -160,9 +165,7 @@ async function submit() {
         break
       case 'unauthorized':
         saveDraft(false)
-        localStorage.removeItem('token')
-        localStorage.removeItem('isLoggedIn')
-        localStorage.removeItem('username')
+        clearAuthSession()
         if (active) {
           await router.replace({
             name: 'Login',

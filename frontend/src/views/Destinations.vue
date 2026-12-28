@@ -79,9 +79,10 @@
                 type="button"
                 :class="['fav-card-btn', { active: isDestFav(dest.id) }]"
                 :aria-label="isDestFav(dest.id) ? '取消收藏' : '收藏目的地'"
+                :aria-pressed="isDestFav(dest.id)"
                 @click.stop="handleToggleFav(dest)"
               >
-                <Icon name="heart" :size="15" :filled="isDestFav(dest.id)" :color="isDestFav(dest.id) ? '#ef4444' : '#ffffff'" />
+                <Icon name="heart" :size="17" :filled="isDestFav(dest.id)" />
               </button>
               <span class="media-badge rating-badge">
                 <Icon name="star-filled" :size="13" color="#f59e0b" />
@@ -132,6 +133,7 @@ import { useRouter } from 'vue-router'
 import { destinationApi, tagApi } from '@/api'
 import { Button, Icon, Pagination } from '@/components/ui'
 import { Message } from '@/utils/message'
+import { requestErrorMessage } from '@/utils/requestError'
 import { handleImageError } from '@/utils/media'
 import { extractListAndTotal, normalizeDestination } from '@/utils/normalize'
 import { isFavorite, toggleFavorite } from '@/utils/favorites'
@@ -188,7 +190,7 @@ const fetchDestinations = async () => {
     destinationsList.value = list.map(normalizeDestination)
   } catch (error) {
     console.error('获取目的地失败:', error)
-    errorMessage.value = error?.message || '网络异常，请稍后重试'
+    errorMessage.value = requestErrorMessage(error, '网络异常，请稍后重试')
     destinationsList.value = []
   } finally {
     loading.value = false
@@ -237,6 +239,7 @@ const isDestFav = (id) => {
   return isFavorite('destinations', id)
 }
 const handleToggleFav = (dest) => {
+  if (dest?.id == null) return
   const added = toggleFavorite('destinations', dest)
   favVersion.value++
   Message.success(added ? `已收藏「${dest.name}」` : `已取消收藏「${dest.name}」`)
@@ -414,30 +417,41 @@ onUnmounted(() => {
 
 .fav-card-btn {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 34px;
-  height: 34px;
+  top: 10px;
+  right: 10px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(15, 23, 42, 0.48);
+  border: 1.5px solid rgba(250, 249, 246, 0.85);
+  background: rgba(20, 34, 27, 0.76);
   backdrop-filter: blur(6px);
+  color: #faf9f6;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   z-index: 2;
-  transition: transform 0.2s, background-color 0.2s;
+  transition: background-color 0.2s, color 0.2s, border-color 0.2s;
 }
 
-.fav-card-btn:hover {
-  transform: scale(1.08);
-  background: rgba(255, 255, 255, 0.92);
+.fav-card-btn:hover:not(.active),
+.fav-card-btn:focus-visible:not(.active) {
+  background: #faf9f6;
+  color: #1b4332;
+  border-color: #faf9f6;
 }
 
-.fav-card-btn.active {
-  background: rgba(255, 255, 255, 0.95);
-  border-color: #ffffff;
+.fav-card-btn.active,
+.fav-card-btn.active:hover {
+  background: #1b4332;
+  color: #faf9f6;
+  border-color: #1b4332;
+}
+
+.fav-card-btn:focus-visible {
+  outline: 3px solid #1b4332;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px #faf9f6;
 }
 
 .time-badge {

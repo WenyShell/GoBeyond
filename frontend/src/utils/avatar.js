@@ -1,3 +1,5 @@
+import { accountStorage } from './session.js'
+
 export const avatarFileTypes = 'image/png,image/jpeg,image/webp,image/gif'
 export const maxAvatarBytes = 2 * 1024 * 1024
 
@@ -49,11 +51,9 @@ export async function readAvatarFile(file) {
 }
 
 const avatarCacheKey = 'gobeyond.profile-avatar'
-let unsavedCache
-
 export function readCachedAvatar(username) {
   try {
-    const entry = unsavedCache ?? JSON.parse(localStorage.getItem(avatarCacheKey))
+    const entry = JSON.parse(accountStorage.getItem(avatarCacheKey))
     return entry?.username === username && typeof entry.avatar === 'string' ? entry.avatar : ''
   } catch {
     return ''
@@ -61,14 +61,7 @@ export function readCachedAvatar(username) {
 }
 
 export function syncProfileAvatar(username, avatar) {
-  if (!username || username !== localStorage.getItem('username')) return
-  const entry = { username, avatar }
-  try {
-    localStorage.setItem(avatarCacheKey, JSON.stringify(entry))
-    unsavedCache = undefined
-  } catch {
-    // 存储已满时，本页顶栏仍可立即更新。
-    unsavedCache = entry
-  }
+  if (!username || username !== accountStorage.getItem('username')) return
+  accountStorage.setItem(avatarCacheKey, JSON.stringify({ username, avatar }))
   window.dispatchEvent(new Event('auth-changed'))
 }

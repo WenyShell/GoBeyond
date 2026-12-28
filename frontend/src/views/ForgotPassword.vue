@@ -25,6 +25,7 @@
             @keyup.enter="handleSendCode"
           />
           <span v-if="errors.email" class="error-message">{{ errors.email }}</span>
+          <span v-if="sendError" class="error-message" role="alert">{{ sendError }}</span>
         </div>
 
         <button class="submit-btn" :disabled="sendingCode" @click="handleSendCode">
@@ -123,11 +124,13 @@ import BrandLogo from '@/components/BrandLogo.vue'
 import Input from '@/components/ui/Input.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { Message } from '@/utils/message'
+import { isCanceledRequest, requestErrorMessage } from '@/utils/requestError'
 
 const router = useRouter()
 
 const step = ref(1)
 const sendingCode = ref(false)
+const sendError = ref('')
 const resetting = ref(false)
 const countdown = ref(0)
 let countdownTimer = null
@@ -150,7 +153,8 @@ const validateEmail = () => {
 }
 
 const handleSendCode = async () => {
-  if (!validateEmail()) return
+  if (sendingCode.value || !validateEmail()) return
+  sendError.value = ''
   sendingCode.value = true
   try {
     await userApi.sendResetPasswordCode(emailForm.email)
@@ -158,7 +162,10 @@ const handleSendCode = async () => {
     step.value = 2
     startCountdown()
   } catch (error) {
-    Message.error(error.message || '发送失败，请重试')
+    if (isCanceledRequest(error)) return
+    // 统一使用固定安全文案，429 频控提示等待后再试，不直出服务端原始 message。
+    sendError.value = requestErrorMessage(error, '发送失败，请重试')
+    Message.error(sendError.value)
   } finally {
     sendingCode.value = false
   }
@@ -204,7 +211,7 @@ const validateResetForm = () => {
 }
 
 const handleResetPassword = async () => {
-  if (!validateResetForm()) return
+  if (resetting.value || !validateResetForm()) return
   resetting.value = true
   try {
     await userApi.resetPassword({
@@ -215,7 +222,8 @@ const handleResetPassword = async () => {
     Message.success('密码重置成功')
     step.value = 3
   } catch (error) {
-    Message.error(error.message || '重置失败，请重试')
+    if (isCanceledRequest(error)) return
+    Message.error(requestErrorMessage(error, '重置失败，请重试'))
   } finally {
     resetting.value = false
   }

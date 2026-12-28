@@ -519,6 +519,7 @@
 
 <script setup>
 /** 个人中心展示订单、咨询、心愿收藏与账号资料。无 Props 或 Emits，标签页由路由同步。 */
+import { accountStorage } from '@/utils/session'
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Button, Icon } from '@/components/ui'
@@ -526,7 +527,8 @@ import TrendChart from '@/components/TrendChart.vue'
 import CompareToggle from '@/components/CompareToggle.vue'
 import { openTravelPreferences, preferencesChanged, readPreferences, summarizePreferences } from '@/utils/preferences'
 import { inquiryApi, orderApi, userApi } from '@/api'
-import { Message } from '@/utils/message'
+import { Message, MessageBox } from '@/utils/message'
+import { requestErrorMessage, requestErrorStatus } from '@/utils/requestError'
 import { clearAuthSession } from '@/router/inquiryReturn'
 import { handleImageError } from '@/utils/media'
 import {
@@ -601,7 +603,7 @@ let avatarSelection = 0
 
 const userInfo = reactive({
   id: null,
-  username: localStorage.getItem('username') || '',
+  username: accountStorage.getItem('username') || '',
   nickname: '',
   realName: '',
   email: '',
@@ -686,9 +688,7 @@ const handleAuthExpired = () => {
   router.replace({ name: 'Login', query: { redirect } })
 }
 
-const isUnauthorized = (error) => {
-  return error?.response?.status === 401 || error?.code === 401
-}
+const isUnauthorized = (error) => requestErrorStatus(error) === 401
 
 const getOrderStatusText = (status) => {
   const map = { 0: '待支付', 1: '已支付', 2: '已确认', 3: '已完成', 4: '已取消', 5: '已退款' }
@@ -759,7 +759,7 @@ const fetchOrders = async () => {
       handleAuthExpired()
       return
     }
-    ordersError.value = error?.response?.data?.message || error?.message || '获取订单列表失败，请重试'
+    ordersError.value = requestErrorMessage(error, '获取订单列表失败，请重试')
     orders.value = []
   } finally {
     loadingOrders.value = false
@@ -778,7 +778,7 @@ const fetchInquiries = async () => {
       handleAuthExpired()
       return
     }
-    inquiriesError.value = error?.response?.data?.message || error?.message || '获取咨询记录失败，请重试'
+    inquiriesError.value = requestErrorMessage(error, '获取咨询记录失败，请重试')
     inquiries.value = []
   } finally {
     loadingInquiries.value = false
@@ -798,7 +798,7 @@ const handlePayOrder = async (order) => {
       handleAuthExpired()
       return
     }
-    Message.error(error?.response?.data?.message || error?.message || '支付失败，请稍后重试')
+    Message.error(requestErrorMessage(error, '支付失败，请稍后重试'))
   } finally {
     actionOrderId.value = null
     actionType.value = ''
@@ -807,7 +807,18 @@ const handlePayOrder = async (order) => {
 
 const handleCancelOrder = async (order) => {
   if (actionOrderId.value) return
-  if (!window.confirm(`确定要取消订单 ${order.orderNo} 吗？`)) return
+  let confirmed = false
+  try {
+    await MessageBox.confirm(
+      `取消后订单 ${order.orderNo} 将不再保留名额，确定要取消吗？`,
+      '取消订单',
+      { confirmButtonText: '确认取消', cancelButtonText: '再想想' }
+    )
+    confirmed = true
+  } catch {
+    // 关闭弹窗、按 Esc 或点击取消都视为放弃取消订单。
+  }
+  if (!confirmed) return
   actionOrderId.value = order.id
   actionType.value = 'cancel'
   try {
@@ -819,7 +830,7 @@ const handleCancelOrder = async (order) => {
       handleAuthExpired()
       return
     }
-    Message.error(error?.response?.data?.message || error?.message || '取消订单失败')
+    Message.error(requestErrorMessage(error, '取消订单失败'))
   } finally {
     actionOrderId.value = null
     actionType.value = ''
@@ -910,7 +921,7 @@ const saveProfile = async () => {
       handleAuthExpired()
       return
     }
-    profileError.value = error?.response?.data?.message || error?.message || '保存资料失败，请稍后重试'
+    profileError.value = requestErrorMessage(error, '保存资料失败，请稍后重试')
   } finally {
     savingProfile.value = false
   }

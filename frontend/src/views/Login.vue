@@ -87,9 +87,11 @@
                   type="button"
                   class="captcha-box"
                   title="点击刷新验证码"
-                  @click="refreshCaptcha"
+                  aria-label="刷新验证码"
+                  :disabled="captchaLoading || loading"
+                  @click="refreshCaptcha()"
                 >
-                  <img v-if="captchaImage" :src="captchaImage" alt="验证码" class="captcha-image" />
+                  <img v-if="captchaImage" :src="captchaImage" alt="验证码" class="captcha-image" @error="invalidateCaptcha" />
                   <span v-else class="captcha-placeholder">
                     <Icon name="refresh" :size="16" />
                     <span>点击刷新</span>
@@ -108,7 +110,7 @@
               <button type="button" class="text-link" @click="goToForgotPassword">忘记密码？</button>
             </div>
 
-            <button type="submit" class="submit-btn" :disabled="loading">
+            <button type="submit" class="submit-btn" :disabled="loading || captchaLoading || !loginForm.captchaUuid">
               <span v-if="loading" class="loading-spinner"></span>
               <span>{{ loading ? '登录中...' : '立即登录' }}</span>
             </button>
@@ -125,10 +127,12 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { resolveSafeReturn } from '@/router/inquiryReturn'
-import request from '@/api/request'
+import { userApi } from '@/api'
+import { accountStorage, setAuthSession } from '@/utils/session'
+import { authErrorMessage, isCanceledRequest, isRateLimited, requestErrorMessage } from '@/utils/requestError'
 import BrandLogo from '@/components/BrandLogo.vue'
 import Input from '@/components/ui/Input.vue'
 import Icon from '@/components/ui/Icon.vue'
@@ -139,11 +143,11 @@ const router = useRouter()
 const route = useRoute()
 
 const loginForm = reactive({
-  username: localStorage.getItem('rememberedUsername') || '',
+  username: accountStorage.getItem('rememberedUsername') || '',
   password: '',
   captcha: '',
   captchaUuid: '',
-  remember: localStorage.getItem('rememberPassword') === 'true'
+  remember: accountStorage.getItem('rememberPassword') === 'true'
 })
 
 const errors = reactive({
@@ -155,14 +159,11 @@ const errors = reactive({
 const loading = ref(false)
 const captchaImage = ref('')
 const loginError = ref('')
-let errorTimeout = null
+const captchaLoading = ref(false)
+const captchaController = new AbortController()
 
 const showError = (message) => {
   loginError.value = message
-  if (errorTimeout) clearTimeout(errorTimeout)
-  errorTimeout = setTimeout(() => {
-    loginError.value = ''
-  }, 5000)
 }
 
 const validateForm = () => {
@@ -183,25 +184,42 @@ const validateForm = () => {
     errors.captcha = '请输入验证码'
     isValid = false
   }
+  if (!loginForm.captchaUuid) {
+    errors.captcha = '请刷新验证码后再登录'
+    isValid = false
+  }
   return isValid
 }
 
+const invalidateCaptcha = () => {
+  captchaImage.value = ''
+  loginForm.captchaUuid = ''
+  errors.captcha = '验证码加载失败，请点击刷新重试'
+}
+
 const refreshCaptcha = async () => {
+  if (captchaLoading.value) return
+  captchaLoading.value = true
+  captchaImage.value = ''
+  loginForm.captchaUuid = ''
+  loginForm.captcha = ''
+  errors.captcha = ''
   try {
-    const response = await request.get('/users/captcha?t=' + Date.now(), { silent: true })
-    if (response) {
-      const captchaData = String(response).split('|')
-      if (captchaData.length === 2) {
-        captchaImage.value = captchaData[0]
-        loginForm.captchaUuid = captchaData[1]
-        return
-      }
+    const response = await userApi.getCaptcha({ signal: captchaController.signal })
+    const [image, uuid, extra] = String(response).split('|')
+    if (!image.startsWith('data:image/') || !uuid?.trim() || extra !== undefined) {
+      invalidateCaptcha()
+      return
     }
-    throw new Error('验证码格式错误')
+    captchaImage.value = image
+    loginForm.captchaUuid = uuid
   } catch (error) {
-    console.error('获取验证码失败:', error)
-    showError('验证码加载失败，请点击刷新重试')
-    captchaImage.value = ''
+    if (!captchaController.signal.aborted && !isCanceledRequest(error)) {
+      invalidateCaptcha()
+      errors.captcha = `${requestErrorMessage(error, '验证码加载失败，请点击刷新重试')}。请点击图片位置重试`
+    }
+  } finally {
+    captchaLoading.value = false
   }
 }
 
@@ -212,48 +230,42 @@ const handleInputChange = () => {
 }
 
 const handleLogin = async () => {
-  if (!validateForm() || loading.value) return
+  if (loading.value || captchaLoading.value || !validateForm()) return
 
   loading.value = true
   loginError.value = ''
 
   try {
-    const response = await request.post('/users/login', {
+    const response = await userApi.login({
       username: loginForm.username.trim(),
       password: loginForm.password,
       captcha: loginForm.captcha.trim().toUpperCase(),
       captchaUuid: loginForm.captchaUuid
     })
 
-    if (response.token) {
-      localStorage.setItem('isLoggedIn', 'true')
-      localStorage.setItem('username', response.username)
-      localStorage.setItem('token', response.token)
-      // App 订阅登录事件，按当前账号合并游客收藏并同步旅行偏好。
-      window.dispatchEvent(new Event('auth-changed'))
+    if (response?.token) {
+      setAuthSession(response)
 
       if (loginForm.remember) {
-        localStorage.setItem('rememberedUsername', loginForm.username)
-        localStorage.setItem('rememberPassword', 'true')
+        accountStorage.setItem('rememberedUsername', loginForm.username)
+        accountStorage.setItem('rememberPassword', 'true')
       } else {
-        localStorage.removeItem('rememberedUsername')
-        localStorage.removeItem('rememberPassword')
+        accountStorage.removeItem('rememberedUsername')
+        accountStorage.removeItem('rememberPassword')
       }
 
       Message.success('登录成功，欢迎回来！')
       const redirect = resolveSafeReturn(router, route.query.redirect)
-      setTimeout(() => {
-        router.push(redirect || '/')
-      }, 400)
+      await router.replace(redirect || '/')
     } else {
-      throw new Error(response.message || '登录失败')
+      throw new Error(response?.message || '登录失败，请重试')
     }
   } catch (error) {
-    console.error('登录失败:', error)
-    const errorMsg = error?.response?.data?.message || error.message || '登录失败，请检查用户名和密码'
-    loginForm.captcha = ''
-    refreshCaptcha()
-    showError(errorMsg)
+    // 验证码必验前后端状态码不同，登录页统一就地展示 Result.message，5xx 固定繁忙文案；不触发全局会话清理或跳转。
+    if (isCanceledRequest(error)) return
+    showError(authErrorMessage(error, '登录失败，请检查用户名和密码'))
+    // 429 表示请求被频控拦截、验证码尚未核销，保留当前验证码避免连续刷新加重限流。
+    if (!isRateLimited(error)) await refreshCaptcha()
   } finally {
     loading.value = false
   }
@@ -268,9 +280,8 @@ const goToForgotPassword = () => {
   router.push('/forgot-password')
 }
 
-onMounted(() => {
-  refreshCaptcha()
-})
+onMounted(refreshCaptcha)
+onUnmounted(() => captchaController.abort())
 </script>
 
 <style scoped>

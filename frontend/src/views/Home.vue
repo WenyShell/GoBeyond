@@ -1,7 +1,7 @@
 <template>
   <div class="home-page">
     <!-- 杂志感实景 Hero：左对齐克制大标题 + 完整摄影大片 + 底部利落搜索条 -->
-    <section class="hero-section">
+    <section class="hero-section" aria-roledescription="carousel" aria-label="精选旅行主题">
       <div class="hero-track" :style="{ transform: `translateX(-${currentSlide * 100}%)` }">
         <div v-for="item in carouselItems" :key="item.id" class="hero-slide">
           <img
@@ -39,7 +39,7 @@
               <button type="button" class="hero-ctrl-btn" aria-label="上一张" @click="prevSlide">
                 <Icon name="arrow-left" :size="16" />
               </button>
-              <span class="hero-counter">0{{ currentSlide + 1 }} / 0{{ carouselItems.length }}</span>
+              <span class="hero-counter">{{ String(currentSlide + 1).padStart(2, '0') }} / {{ String(carouselItems.length).padStart(2, '0') }}</span>
               <button type="button" class="hero-ctrl-btn" aria-label="下一张" @click="nextSlide">
                 <Icon name="arrow-right" :size="16" />
               </button>
@@ -406,6 +406,8 @@ const fetchBanners = async () => {
         title: item.title || defaultBanners[idx % defaultBanners.length].title,
         subtitle: item.subtitle || item.description || defaultBanners[idx % defaultBanners.length].subtitle
       }))
+      // 轮播数量变化后把索引收回到合法范围，避免停留在空白幻灯片。
+      if (currentSlide.value >= carouselItems.value.length) currentSlide.value = 0
     }
   } catch {
     carouselItems.value = [...defaultBanners]
@@ -641,6 +643,7 @@ onUnmounted(() => {
   border: none;
   background: #1b4332;
   color: #faf9f6;
+  min-height: 44px;
   padding: 11px 22px;
   border-radius: 6px;
   font-size: 0.92rem;
@@ -650,8 +653,16 @@ onUnmounted(() => {
   transition: background-color 0.2s;
 }
 
-.hero-search-btn:hover {
+.hero-search-btn:hover,
+.hero-search-btn:focus-visible {
   background: #2d6a4f;
+}
+
+.hero-search-btn:focus-visible,
+.hero-ctrl-btn:focus-visible,
+.quick-text-link:focus-visible {
+  outline: 3px solid #faf9f6;
+  outline-offset: 2px;
 }
 
 .hero-controls {
@@ -661,26 +672,31 @@ onUnmounted(() => {
 }
 
 .hero-ctrl-btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  border: 1px solid rgba(250, 249, 246, 0.4);
-  background: rgba(24, 35, 29, 0.35);
+  border: 1px solid rgba(250, 249, 246, 0.6);
+  background: rgba(24, 35, 29, 0.55);
   color: #faf9f6;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s;
 }
 
 .hero-ctrl-btn:hover {
-  background: rgba(250, 249, 246, 0.18);
+  background: rgba(250, 249, 246, 0.22);
+  border-color: #faf9f6;
 }
 
 .hero-counter {
+  min-width: 4.2em;
+  text-align: center;
   font-size: 0.84rem;
-  color: rgba(250, 249, 246, 0.85);
+  color: #faf9f6;
   letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
 }
 
 .hero-quick-links {
@@ -1150,7 +1166,13 @@ onUnmounted(() => {
 }
 
 @media (max-width: 680px) {
-  .hero-section { height: 500px; }
+  .hero-section { height: auto; min-height: 500px; }
+  .hero-overlay { position: relative; padding: 220px 0 28px; }
+  .hero-track { position: absolute; inset: 0; }
+  .hero-title { font-size: clamp(1.6rem, 7vw, 2.1rem); }
+  .hero-subtitle { font-size: 0.92rem; }
+  .hero-quick-links { gap: 10px 14px; }
+  .quick-text-link { padding: 6px 0; }
   .hero-search-bar {
     flex-direction: column;
     padding: 10px;
@@ -1168,5 +1190,10 @@ onUnmounted(() => {
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-track { transition: none; }
+  .quick-text-link { transition: none; }
 }
 </style>

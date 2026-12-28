@@ -1,3 +1,4 @@
+import { accountStorage } from '../utils/session.js'
 import request, { getVisitorId } from './request'
 import { sendChatWithStream } from '../utils/chatStream.js'
 import { readStored } from '../utils/travelStorage.js'
@@ -52,7 +53,7 @@ export function reportRecommendationEvent(event) {
  * @returns {Promise<object>} 服务端偏好。
  */
 export function getTravelPreferences() {
-  return request.get('/recommendations/preferences', quietTravelRequest)
+  return request.get('/recommendations/preferences', { ...quietTravelRequest, protectedRequest: true })
 }
 
 /**
@@ -66,7 +67,7 @@ export function updateTravelPreferences(preferences) {
     ...fields,
     preferredTags: (preferredTags ?? tags)?.map(preferenceTag),
     travelStyles: travelStyles?.map(preferenceTag)
-  }, quietTravelRequest)
+  }, { ...quietTravelRequest, protectedRequest: true })
 }
 
 /**
@@ -75,7 +76,7 @@ export function updateTravelPreferences(preferences) {
  * @returns {Promise<object|Array>} 收藏记录。
  */
 export function getFavorites(targetType) {
-  return request.get('/favorites', { ...quietTravelRequest, params: { targetType } })
+  return request.get('/favorites', { ...quietTravelRequest, params: { targetType }, protectedRequest: true })
 }
 
 /**
@@ -84,7 +85,7 @@ export function getFavorites(targetType) {
  * @returns {Promise<object>} 切换后的状态。
  */
 export function toggleFavoriteApi(payload) {
-  return request.post('/favorites/toggle', payload, quietTravelRequest)
+  return request.post('/favorites/toggle', payload, { ...quietTravelRequest, protectedRequest: true })
 }
 
 /**
@@ -93,7 +94,7 @@ export function toggleFavoriteApi(payload) {
  * @returns {Promise<object>} 服务端同步结果。
  */
 export function syncFavoritesApi(items) {
-  return request.post('/favorites/sync', { items }, quietTravelRequest)
+  return request.post('/favorites/sync', { items }, { ...quietTravelRequest, protectedRequest: true })
 }
 
 // 目的地相关接口
@@ -209,7 +210,11 @@ export const userApi = {
    * @returns {Promise<*>} 异步响应。失败时拒绝，保留服务端错误。
    */
   login: (data) => {
-    return request.post('/users/login', data)
+    return request.post('/users/login', data, { anonymous: true, silent: true })
+  },
+
+  getCaptcha: (config = {}) => {
+    return request.get('/users/captcha', { params: { t: Date.now() }, anonymous: true, silent: true, ...config })
   },
 
   /**
@@ -218,7 +223,7 @@ export const userApi = {
    * @returns {Promise<*>} 异步响应。失败时拒绝，保留服务端错误。
    */
   register: (data) => {
-    return request.post('/users/register', data)
+    return request.post('/users/register', data, { anonymous: true, silent: true })
   },
 
   /**
@@ -227,7 +232,7 @@ export const userApi = {
    * @returns {Promise<*>} 异步响应。登录过期或接口错误向上传递。
    */
   getUserInfo: (config = {}) => {
-    return request.get('/users/profile', config)
+    return request.get('/users/profile', { ...config, protectedRequest: true })
   },
 
   /**
@@ -237,7 +242,7 @@ export const userApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留错误。
    */
   updateUserInfo: (data, config = {}) => {
-    return request.put('/users/profile', data, config)
+    return request.put('/users/profile', data, { ...config, protectedRequest: true })
   },
 
   /**
@@ -246,7 +251,7 @@ export const userApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留错误。
    */
   changePassword: (data) => {
-    return request.put('/users/password', data)
+    return request.put('/users/password', data, { protectedRequest: true, silent: true })
   },
 
   /**
@@ -255,7 +260,7 @@ export const userApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留错误。
    */
   sendResetPasswordCode: (email) => {
-    return request.post('/users/forgot-password/send-code', { email })
+    return request.post('/users/forgot-password/send-code', { email }, { anonymous: true, silent: true })
   },
 
   /**
@@ -264,7 +269,7 @@ export const userApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留错误。
    */
   resetPassword: (data) => {
-    return request.post('/users/forgot-password/reset', data)
+    return request.post('/users/forgot-password/reset', data, { anonymous: true, silent: true })
   }
 }
 
@@ -277,7 +282,7 @@ export const orderApi = {
    * @returns {Promise<*>} 异步响应。失败时拒绝，交由预订流程处理。
    */
   createOrder: (data, config = {}) => {
-    return request.post('/orders', data, config)
+    return request.post('/orders', data, { ...config, protectedRequest: true })
   },
 
   /**
@@ -288,10 +293,10 @@ export const orderApi = {
    */
   getMyOrders: async (params = {}, config = {}) => {
     try {
-      return await request.get('/orders/mine', { params, silent: true, ...config })
+      return await request.get('/orders/mine', { params, silent: true, ...config, protectedRequest: true })
     } catch (error) {
       if (error?.response?.status === 404) {
-        return request.get('/orders', { params, ...config })
+        return request.get('/orders', { params, ...config, protectedRequest: true })
       }
       throw error
     }
@@ -304,7 +309,7 @@ export const orderApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留错误。
    */
   getOrders: (params = {}, config = {}) => {
-    return request.get('/orders', { params, ...config })
+    return request.get('/orders', { params, ...config, protectedRequest: true })
   },
 
   /**
@@ -313,7 +318,7 @@ export const orderApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留错误。
    */
   getOrderDetail: (id) => {
-    return request.get(`/orders/${id}`)
+    return request.get(`/orders/${id}`, { protectedRequest: true })
   },
 
   /**
@@ -323,7 +328,7 @@ export const orderApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留错误。
    */
   payOrder: (id, config = {}) => {
-    return request.post(`/orders/${id}/pay`, {}, config)
+    return request.post(`/orders/${id}/pay`, {}, { ...config, protectedRequest: true })
   },
 
   /**
@@ -333,7 +338,7 @@ export const orderApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留错误。
    */
   cancelOrder: (id, config = {}) => {
-    return request.post(`/orders/${id}/cancel`, {}, config)
+    return request.post(`/orders/${id}/cancel`, {}, { ...config, protectedRequest: true })
   }
 }
 
@@ -358,7 +363,7 @@ export const inquiryApi = {
    * @returns {Promise<object>} 异步响应。调用方依据原始状态判断是否落库。
    */
   submitInquiry: (data) => {
-    return request.post('/inquiries', data, { preserveResult: true })
+    return request.post('/inquiries', data, { preserveResult: true, silent: true })
   },
 
   /**
@@ -368,7 +373,7 @@ export const inquiryApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留错误。
    */
   getMyInquiries: (params = {}, config = {}) => {
-    return request.get('/inquiries/mine', { params, ...config })
+    return request.get('/inquiries/mine', { params, ...config, protectedRequest: true })
   }
 }
 
@@ -384,6 +389,11 @@ export const tagApi = {
   }
 }
 
+function isCrossOrigin() {
+  const url = request.getUri()
+  return new URL(url, window.location.href).origin !== window.location.origin
+}
+
 // Spring AI 旅行智能助理与外部模型配置接口
 export const aiApi = {
   /**
@@ -393,7 +403,7 @@ export const aiApi = {
    * @returns {Promise<*>} 异步响应。静默拒绝，返回错误供对话面板展示。
    */
   chat: (data, config = {}) => {
-    return request.post('/ai/chat', data, { timeout: 60000, silent: true, ...config })
+    return request.post('/ai/chat', data, { timeout: 60000, silent: true, withCredentials: isCrossOrigin(), ...config })
   },
 
   /**
@@ -405,8 +415,9 @@ export const aiApi = {
   chatStream: (payload, handlers = {}) => {
     return sendChatWithStream(payload, handlers, {
       url: request.getUri({ url: '/ai/chat/stream' }),
-      token: readStored('token'),
+      token: accountStorage.getItem('token'),
       visitorId: getVisitorId(),
+      crossOrigin: isCrossOrigin(),
       chat: aiApi.chat
     })
   },
@@ -418,7 +429,7 @@ export const aiApi = {
    * @returns {Promise<*>} 异步响应。静默拒绝，草稿可继续编辑。
    */
   confirmOrder: (data, config = {}) => {
-    return request.post('/ai/actions/confirm-order', data, { timeout: 30000, silent: true, ...config })
+    return request.post('/ai/actions/confirm-order', data, { timeout: 30000, silent: true, ...config, protectedRequest: true })
   },
 
   /**
@@ -428,7 +439,7 @@ export const aiApi = {
    * @returns {Promise<*>} 异步响应。静默拒绝，草稿可继续编辑。
    */
   confirmInquiry: (data, config = {}) => {
-    return request.post('/ai/actions/confirm-inquiry', data, { timeout: 30000, silent: true, ...config })
+    return request.post('/ai/actions/confirm-inquiry', data, { timeout: 30000, silent: true, ...config, protectedRequest: true })
   },
 
   /**
@@ -437,7 +448,7 @@ export const aiApi = {
    * @returns {Promise<*>} 异步响应。静默拒绝，助理可继续使用本站数据。
    */
   getConfig: (config = {}) => {
-    return request.get('/ai/config', { timeout: 15000, silent: true, ...config })
+    return request.get('/ai/config', { timeout: 15000, silent: true, ...config, protectedRequest: true })
   },
 
   /**
@@ -447,7 +458,7 @@ export const aiApi = {
    * @returns {Promise<*>} 异步响应。静默拒绝，表单保留当前输入。
    */
   saveConfig: (data, config = {}) => {
-    return request.put('/ai/config', data, { timeout: 20000, silent: true, ...config })
+    return request.put('/ai/config', data, { timeout: 20000, silent: true, ...config, protectedRequest: true })
   },
 
   /**
@@ -457,7 +468,7 @@ export const aiApi = {
    * @returns {Promise<*>} 异步响应。静默拒绝，交给面板展示错误。
    */
   testConfig: (data = {}, config = {}) => {
-    return request.post('/ai/config/test', data, { timeout: 30000, silent: true, ...config })
+    return request.post('/ai/config/test', data, { timeout: 30000, silent: true, ...config, protectedRequest: true })
   },
 
   /**
@@ -466,7 +477,7 @@ export const aiApi = {
    * @returns {Promise<*>} 异步响应。请求失败时保留面板的配置状态。
    */
   resetConfig: (config = {}) => {
-    return request.post('/ai/config/reset', {}, { timeout: 15000, silent: true, ...config })
+    return request.post('/ai/config/reset', {}, { timeout: 15000, silent: true, ...config, protectedRequest: true })
   },
 
   /**
@@ -476,6 +487,6 @@ export const aiApi = {
    * @returns {Promise<*>} 异步响应。静默拒绝，面板仍可清空本地记录。
    */
   clearSession: (sessionId, config = {}) => {
-    return request.delete(`/ai/sessions/${encodeURIComponent(sessionId)}`, { silent: true, ...config })
+    return request.delete(`/ai/sessions/${encodeURIComponent(sessionId)}`, { silent: true, withCredentials: isCrossOrigin(), ...config })
   }
 }

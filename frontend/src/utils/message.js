@@ -72,58 +72,95 @@ export const Message = {
 
 // MessageBox 组件
 const MessageBoxComponent = {
-  props: ['title', 'message', 'type', 'showCancelButton', 'confirmButtonText', 'cancelButtonText', 'isHtml'],
+  props: {
+    title: { type: String, default: '提示' },
+    message: { type: String, default: '' },
+    type: { type: String, default: 'warning' },
+    showCancelButton: { type: Boolean, default: false },
+    confirmButtonText: { type: String, default: '确定' },
+    cancelButtonText: { type: String, default: '取消' },
+    isHtml: { type: Boolean, default: false },
+    done: { type: Function, default: null }
+  },
   data() {
-    return {
-      visible: false
-    }
+    return { visible: false, settled: false }
   },
   mounted() {
-    setTimeout(() => this.visible = true, 10)
+    this.showTimer = setTimeout(() => { this.visible = true }, 10)
+    // Esc 等同取消，避免用户困在弹窗里；键盘事件挂在 document 上以覆盖初始焦点不在弹窗的情况。
+    this.onKeydown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        this.cancel()
+      }
+    }
+    document.addEventListener('keydown', this.onKeydown)
+    this.$nextTick(() => {
+      const target = this.$el?.querySelector?.('[data-autofocus]') || this.$el?.querySelector?.('.messagebox-btn-confirm')
+      target?.focus?.()
+    })
+  },
+  beforeUnmount() {
+    clearTimeout(this.showTimer)
+    clearTimeout(this.closeTimer)
+    document.removeEventListener('keydown', this.onKeydown)
   },
   methods: {
-    close() {
+    settle(confirmed) {
+      if (this.settled) return
+      this.settled = true
       this.visible = false
-      setTimeout(() => {
-        this.$el.remove()
-        this.reject?.()
-      }, 300)
+      this.closeTimer = setTimeout(() => { this.done?.(confirmed) }, 180)
     },
-    confirm() {
-      this.visible = false
-      setTimeout(() => {
-        this.$el.remove()
-        this.resolve?.()
-      }, 300)
-    }
+    cancel() { this.settle(false) },
+    confirm() { this.settle(true) }
   },
   render() {
     const messageNode = this.isHtml
       ? h('div', { class: 'messagebox-message', innerHTML: this.message })
-      : h('span', { class: 'messagebox-message' }, this.message)
-    
+      : h('p', { class: 'messagebox-message' }, this.message)
+    const titleId = `messagebox-title-${Math.random().toString(36).slice(2, 8)}`
+
     return h('div', {
-      class: ['messagebox-overlay', this.visible ? 'is-visible' : '']
+      class: ['messagebox-overlay', this.visible ? 'is-visible' : ''],
+      onClick: (event) => {
+        if (event.target === event.currentTarget) this.cancel()
+      }
     }, [
-      h('div', { class: 'messagebox' }, [
+      h('div', {
+        class: 'messagebox',
+        role: 'alertdialog',
+        'aria-modal': 'true',
+        'aria-labelledby': titleId,
+        onClick: event => event.stopPropagation()
+      }, [
         h('div', { class: 'messagebox-header' }, [
-          h('span', { class: 'messagebox-title' }, this.title),
-          h('span', { class: 'messagebox-close', onClick: this.close }, '×')
+          h('h3', { class: 'messagebox-title', id: titleId }, this.title),
+          h('button', {
+            type: 'button',
+            class: 'messagebox-close',
+            'aria-label': '关闭',
+            onClick: this.cancel
+          }, '×')
         ]),
         h('div', { class: 'messagebox-content' }, [
-          h('span', { class: `messagebox-icon messagebox-icon-${this.type}` }),
+          h('span', { class: `messagebox-icon messagebox-icon-${this.type}`, 'aria-hidden': 'true' }, '!'),
           messageNode
         ]),
         h('div', { class: 'messagebox-footer' }, [
-          this.showCancelButton 
-            ? h('button', { 
+          this.showCancelButton
+            ? h('button', {
+                type: 'button',
                 class: 'messagebox-btn messagebox-btn-cancel',
-                onClick: this.close 
+                'data-autofocus': '',
+                onClick: this.cancel
               }, this.cancelButtonText)
             : null,
-          h('button', { 
+          h('button', {
+            type: 'button',
             class: 'messagebox-btn messagebox-btn-confirm',
-            onClick: this.confirm 
+            'data-autofocus': this.showCancelButton ? undefined : '',
+            onClick: this.confirm
           }, this.confirmButtonText)
         ])
       ])
@@ -131,46 +168,59 @@ const MessageBoxComponent = {
   }
 }
 
+function mountMessageBox({ message, title, options, defaultType, showCancelButton, resolve, reject }) {
+  if (typeof document === 'undefined') {
+    reject?.(new Error('当前环境不支持确认框'))
+    return
+  }
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const cleanup = () => {
+    render(null, container)
+    container.remove()
+  }
+  const done = (confirmed) => {
+    cleanup()
+    if (confirmed) resolve()
+    else reject?.()
+  }
+  render(h(MessageBoxComponent, {
+    title,
+    message,
+    type: defaultType,
+    showCancelButton,
+    confirmButtonText: '确定',
+    cancelButtonText: '取消',
+    isHtml: false,
+    ...options,
+    done
+  }), container)
+}
+
 // MessageBox 方法
 export const MessageBox = {
+  /**
+   * 打开确认框，确认时 resolve，取消、关闭、点击遮罩或按 Esc 时 reject。
+   * @param {string} message 提示正文。
+   * @param {string} [title] 标题。
+   * @param {object} [options] 按钮文案与样式覆盖。
+   * @returns {Promise<void>} 用户确认后完成。
+   */
   confirm(message, title = '提示', options = {}) {
     return new Promise((resolve, reject) => {
-      const container = document.createElement('div')
-      document.body.appendChild(container)
-      
-      const vnode = h(MessageBoxComponent, {
-        title,
-        message,
-        type: 'warning',
-        showCancelButton: true,
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        isHtml: false,
-        ...options
-      })
-      
-      vnode.component = { exposed: { resolve, reject } }
-      render(vnode, container)
+      mountMessageBox({ message, title, options, defaultType: 'warning', showCancelButton: true, resolve, reject })
     })
   },
-  
+  /**
+   * 打开仅含确认按钮的提示框。
+   * @param {string} message 提示正文。
+   * @param {string} [title] 标题。
+   * @param {object} [options] 按钮文案与样式覆盖。
+   * @returns {Promise<void>} 用户关闭后完成。
+   */
   alert(message, title = '提示', options = {}) {
-    return new Promise((resolve) => {
-      const container = document.createElement('div')
-      document.body.appendChild(container)
-      
-      const vnode = h(MessageBoxComponent, {
-        title,
-        message,
-        type: 'info',
-        showCancelButton: false,
-        confirmButtonText: '确定',
-        isHtml: false,
-        ...options
-      })
-      
-      vnode.component = { exposed: { resolve, reject: resolve } }
-      render(vnode, container)
+    return new Promise((resolve, reject) => {
+      mountMessageBox({ message, title, options, defaultType: 'info', showCancelButton: false, resolve, reject })
     })
   }
 }
@@ -180,105 +230,154 @@ const style = document.createElement('style')
 style.textContent = `
   .messagebox-overlay {
     position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.5);
+    inset: 0;
+    background: rgba(20, 34, 27, 0.46);
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 9999;
+    padding: 20px;
+    z-index: 10200;
     opacity: 0;
-    transition: opacity 0.3s ease;
+    transition: opacity 0.2s ease;
   }
-  
+
   .messagebox-overlay.is-visible { opacity: 1; }
-  
+
   .messagebox {
-    background: #fff;
-    border-radius: 12px;
-    min-width: 400px;
-    max-width: 500px;
-    transform: scale(0.9);
-    transition: transform 0.3s ease;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+    width: min(440px, 100%);
+    background: #faf9f6;
+    border: 1px solid #e6e2d8;
+    border-radius: 14px;
+    transform: translateY(8px) scale(0.98);
+    transition: transform 0.2s ease;
+    box-shadow: 0 20px 48px rgba(24, 35, 29, 0.24);
+    overflow: hidden;
   }
-  
-  .messagebox-overlay.is-visible .messagebox { transform: scale(1); }
-  
+
+  .messagebox-overlay.is-visible .messagebox { transform: none; }
+
   .messagebox-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 16px 20px;
-    border-bottom: 1px solid #e4e7ed;
+    gap: 12px;
+    padding: 18px 22px 12px;
   }
-  
+
   .messagebox-title {
-    font-size: 16px;
+    margin: 0;
+    font-size: 17px;
     font-weight: 600;
-    color: #303133;
+    color: #1c1b18;
   }
-  
+
   .messagebox-close {
-    font-size: 20px;
-    color: #909399;
+    width: 36px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    font-size: 22px;
+    line-height: 1;
+    color: #6f6c64;
     cursor: pointer;
-    transition: color 0.2s;
+    transition: background-color 0.2s, color 0.2s;
   }
-  
-  .messagebox-close:hover { color: #606266; }
-  
+
+  .messagebox-close:hover,
+  .messagebox-close:focus-visible {
+    background: #ece8de;
+    color: #1c1b18;
+    outline: none;
+  }
+
   .messagebox-content {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 12px;
-    padding: 24px 20px;
+    padding: 6px 22px 22px;
   }
-  
-  .messagebox-message {
+
+  .messagebox-icon {
+    flex: 0 0 24px;
+    width: 24px;
+    height: 24px;
+    margin-top: 1px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-size: 14px;
-    color: #606266;
-    line-height: 1.5;
+    font-weight: 700;
+    color: #faf9f6;
+    background: #b86b35;
   }
-  
+
+  .messagebox-icon-info { background: #1b4332; }
+
+  .messagebox-message {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.7;
+    color: #46443f;
+    overflow-wrap: anywhere;
+  }
+
   .messagebox-footer {
     display: flex;
     justify-content: flex-end;
-    gap: 12px;
-    padding: 12px 20px;
-    border-top: 1px solid #e4e7ed;
+    gap: 10px;
+    padding: 14px 22px 18px;
+    background: #f3f0e8;
+    border-top: 1px solid #e6e2d8;
   }
-  
+
   .messagebox-btn {
+    min-height: 40px;
     padding: 8px 20px;
-    border: 1px solid #dcdfe6;
-    border-radius: 6px;
-    background: #fff;
-    color: #606266;
+    border: 1px solid #d6d1c4;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #46443f;
     cursor: pointer;
     font-size: 14px;
-    transition: all 0.2s;
+    font-weight: 500;
+    transition: background-color 0.2s, border-color 0.2s, color 0.2s;
   }
-  
-  .messagebox-btn:hover {
+
+  .messagebox-btn:hover,
+  .messagebox-btn:focus-visible {
     border-color: #1b4332;
     color: #1b4332;
+    outline: none;
   }
-  
+
+  .messagebox-btn:focus-visible {
+    box-shadow: 0 0 0 3px rgba(27, 67, 50, 0.25);
+  }
+
   .messagebox-btn-confirm {
     background: #1b4332;
     border-color: #1b4332;
     color: #faf9f6;
   }
-  
-.messagebox-btn-confirm:hover {
-  background: #2d6a4f;
-  border-color: #2d6a4f;
-}
 
-/* 快速查看弹窗样式 */
+  .messagebox-btn-confirm:hover,
+  .messagebox-btn-confirm:focus-visible {
+    background: #2d6a4f;
+    border-color: #2d6a4f;
+    color: #faf9f6;
+  }
+
+  @media (max-width: 480px) {
+    .messagebox-footer { flex-direction: column-reverse; }
+    .messagebox-btn { width: 100%; }
+  }
+
+  /* 快速查看弹窗样式 */
 .quick-view-content {
   padding: 0;
 }
