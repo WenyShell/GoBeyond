@@ -53,7 +53,7 @@ public interface RecommendationService {
     UserProfileSummaryVO getUserProfileSummary(Long userId, String visitorId);
 
     /**
-     * 记录用户或匿名访客的交互行为日志（白名单校验 + {@code view} 30 分钟去重防刷 + 触发快照脏刷新）。
+     * 记录用户或匿名访客的交互行为日志（白名单校验 + {@code view} 30 分钟去重防刷；仅落库，不失效全局快照）。
      *
      * @param userId    登录用户ID（匿名时传 {@code null}）
      * @param visitorId 匿名访客标识（可选）
@@ -71,7 +71,7 @@ public interface RecommendationService {
     PreferencesResponse getPreferences(Long userId);
 
     /**
-     * 校验并保存登录用户的显式旅行偏好（支持传空对象清空偏好），并触发推荐缓存脏刷新。
+     * 校验并保存登录用户的显式旅行偏好（支持传空对象清空偏好），并登记推荐快照限流刷新请求。
      *
      * @param userId 登录用户ID
      * @param dto    偏好配置 DTO
@@ -104,7 +104,7 @@ public interface RecommendationService {
     }
 
     /**
-     * 主动失效进程内推荐快照缓存，确保下次读取基于最新行为、收藏与偏好数据重建。
+     * 登记进程内推荐快照刷新请求：保留上一版可用快照，按最小刷新间隔在下一次读取时合并重建。
      */
     void invalidateCache();
 }
