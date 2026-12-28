@@ -26,7 +26,8 @@ import java.util.*;
  *
  * <p><b>缓存与线程安全语义</b>：采用 {@code volatile} 不可变快照（{@link EngineSnapshot}）配合
  * 双重检查锁（DCL）在进程内缓存特征向量、热度/精选分及 Item-CF 相似度矩阵，默认 TTL 5 分钟；
- * 所有写操作（行为上报、偏好更新、收藏变更）均通过 {@link #invalidateCache()} 触发脏刷新。</p>
+ * 高频行为上报仅落库、不触发全局快照失效；偏好/收藏等显式失效仅登记脏标记，
+ * 按最小刷新间隔合并突发重建，并始终保留上一版可用快照（重建失败时降级继续服务旧快照）。</p>
  */
 @Slf4j
 @Service
@@ -35,6 +36,9 @@ public class RecommendationServiceImpl implements RecommendationService {
 
     /** 进程内快照缓存 TTL：5 分钟 */
     static final long SNAPSHOT_TTL_MILLIS = 5 * 60 * 1000L;
+
+    /** 显式失效刷新与失败重试之间的最小间隔：合并突发失效并限制重试开销 */
+    static final long SNAPSHOT_REFRESH_COOLDOWN_MILLIS = 30 * 1000L;
 
     /** {@code view} 行为防刷去重时间窗口：30 分钟 */
     private static final long VIEW_DEDUP_MINUTES = 30L;
@@ -70,8 +74,14 @@ public class RecommendationServiceImpl implements RecommendationService {
     private final ItemCfEngine itemCfEngine;
     private final HybridRecommender hybridRecommender;
 
-    /** 不可变推荐引擎快照（volatile 保证多线程可见性） */
+    /** 不可变推荐引擎快照（volatile 保证多线程可见性；首次成功加载后永不置空） */
     private volatile EngineSnapshot cachedSnapshot;
+    /** 显式失效登记的脏标记，由下一次读取在冷却窗口到期时合并消费 */
+    private volatile boolean snapshotRefreshRequested;
+    /** 上一次由显式失效触发重建的时间戳，用于合并突发失效 */
+    private volatile long lastInvalidationRefreshMillis;
+    /** 上一次重建失败的时间戳，用于失败重试退避 */
+    private volatile long lastFailedRefreshMillis;
     private final Object snapshotLock = new Object();
 
     @Override
@@ -231,8 +241,9 @@ public class RecommendationServiceImpl implements RecommendationService {
         record.setMetadata(metadataJson);
         record.setCreateTime(now);
 
+        // 高频行为上报只落库，不触发全量特征/TF-IDF/Item-CF 快照重建；
+        // 新行为将在 TTL 到期或显式失效（偏好/收藏变更）后的下一次合并刷新中进入快照。
         userBehaviorLogMapper.insert(record);
-        invalidateCache();
         return true;
     }
 
@@ -347,27 +358,64 @@ public class RecommendationServiceImpl implements RecommendationService {
 
     @Override
     public void invalidateCache() {
-        this.cachedSnapshot = null;
+        // 仅登记刷新意图，绝不置空 cachedSnapshot：突发失效在下一次读取时合并为一次重建，
+        // 且重建异常时仍可继续服务上一版可用快照。
+        this.snapshotRefreshRequested = true;
     }
 
     /**
-     * 获取有效进程内快照；若未加载或超过 5 分钟 TTL，则在锁内重建不可变快照。
+     * 获取有效进程内快照；未加载、超过 5 分钟 TTL 或存在已到期显式失效请求时，
+     * 在单飞锁内按冷却窗口重建不可变快照，否则直接返回当前可用快照。
      */
     EngineSnapshot getOrLoadSnapshot() {
-        long now = System.currentTimeMillis();
         EngineSnapshot current = this.cachedSnapshot;
-        if (current != null && (now - current.loadedAtMillis) < SNAPSHOT_TTL_MILLIS) {
+        if (current != null && !needsRefresh(current, System.currentTimeMillis())) {
             return current;
         }
         synchronized (snapshotLock) {
+            long now = System.currentTimeMillis();
             current = this.cachedSnapshot;
-            now = System.currentTimeMillis();
-            if (current != null && (now - current.loadedAtMillis) < SNAPSHOT_TTL_MILLIS) {
+            if (current != null && !needsRefresh(current, now)) {
                 return current;
             }
+            boolean byInvalidation = current != null && this.snapshotRefreshRequested;
+            return rebuildSnapshot(current, now, byInvalidation);
+        }
+    }
+
+    private boolean needsRefresh(EngineSnapshot current, long now) {
+        if (current == null) {
+            return true;
+        }
+        // 重建失败后的冷却退避优先于 TTL，避免依赖抖动时形成重试风暴
+        if ((now - this.lastFailedRefreshMillis) < SNAPSHOT_REFRESH_COOLDOWN_MILLIS) {
+            return false;
+        }
+        if ((now - current.loadedAtMillis) >= SNAPSHOT_TTL_MILLIS) {
+            return true;
+        }
+        return this.snapshotRefreshRequested
+                && (now - this.lastInvalidationRefreshMillis) >= SNAPSHOT_REFRESH_COOLDOWN_MILLIS;
+    }
+
+    private EngineSnapshot rebuildSnapshot(EngineSnapshot previous, long now, boolean byInvalidation) {
+        if (byInvalidation) {
+            this.lastInvalidationRefreshMillis = now;
+        }
+        this.snapshotRefreshRequested = false;
+        try {
             EngineSnapshot rebuilt = buildSnapshot(now);
             this.cachedSnapshot = rebuilt;
             return rebuilt;
+        } catch (RuntimeException ex) {
+            if (previous == null) {
+                throw ex;
+            }
+            // 保留上一版可用快照，待冷却窗口结束后再重试，避免单次依赖抖动导致推荐整体不可用
+            this.lastFailedRefreshMillis = now;
+            this.snapshotRefreshRequested = true;
+            log.warn("Failed to refresh recommendation engine snapshot; keeping last usable snapshot", ex);
+            return previous;
         }
     }
 
