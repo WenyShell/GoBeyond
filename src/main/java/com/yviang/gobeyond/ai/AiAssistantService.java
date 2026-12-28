@@ -76,7 +76,7 @@ public class AiAssistantService {
     private static final long SSE_TIMEOUT_MS = 120_000L;
 
     private static final String FALLBACK_FOOTER =
-            "\n\n> 当前使用本地数据引擎，在右上角配置外部大模型 API Key 后即可开启 Spring AI 深度推理。";
+            "\n\n> 当前使用本地数据引擎。管理员配置外部大模型后即可开启 Spring AI 深度推理。";
 
     /**
      * 系统提示词：约束 10 大工具路由优先级、真实数据边界、防幻觉与去 AI 味编辑部口吻。
@@ -184,7 +184,7 @@ public class AiAssistantService {
 
         EffectiveAiConfig config = aiConfigService.getEffectiveConfig();
 
-        AiToolContext.init(null, visitorId);
+        AiToolContext.init(null, visitorId, config);
         try {
             if (!config.hasApiKey()) {
                 return handleLocalFallback(sessionId, userMessage, conversation);
@@ -254,25 +254,24 @@ public class AiAssistantService {
         emitter.onError(err -> completed.set(true));
 
         sseExecutor.execute(() -> {
-            // 跨线程恢复用户登录上下文，确保异步线程内的 @Tool 与推荐引擎读取到正确的 UserContext
-            if (currentUser != null) {
-                UserContext.set(currentUser);
-            } else {
-                UserContext.clear();
-            }
-            AiToolContext.init(step -> sendSseEvent(emitter, completed, "status", Map.of("step", step)), visitorId);
-
-            EffectiveAiConfig config = null;
             try {
+                // 跨线程恢复用户登录上下文，确保异步线程内的 @Tool 与推荐引擎读取到正确的 UserContext
+                if (currentUser != null) {
+                    UserContext.set(currentUser);
+                } else {
+                    UserContext.clear();
+                }
                 if (conversation == null || userMessage.isEmpty()) {
-                    sendSseEvent(emitter, completed, "error", Map.of("message", "对话消息不能为空"));
+                    sendSseEvent(emitter, completed, "error", Map.of("code", 400, "message", "对话消息不能为空"));
                     completeEmitter(emitter, completed);
                     return;
                 }
 
                 sendSseEvent(emitter, completed, "status", Map.of("step", "正在理解您的旅行需求..."));
 
-                config = aiConfigService.getEffectiveConfig();
+                EffectiveAiConfig config = aiConfigService.getEffectiveConfig();
+                AiToolContext.init(step -> sendSseEvent(emitter, completed, "status", Map.of("step", step)),
+                        visitorId, config);
                 AiChatResponse response = config.hasApiKey()
                         ? handleSpringAiChat(sessionId, userMessage, conversation, config)
                         : handleLocalFallback(sessionId, userMessage, conversation);
@@ -282,9 +281,8 @@ public class AiAssistantService {
                 sendSseEvent(emitter, completed, "done", response);
                 completeEmitter(emitter, completed);
             } catch (Exception ex) {
-                log.warn("SSE chat stream failed: {}", ex.getMessage());
-                String safeMsg = sanitizeError(ex.getMessage(), config != null ? config.getApiKey() : null);
-                sendSseEvent(emitter, completed, "error", Map.of("message", safeMsg));
+                log.warn("AI 对话流处理失败");
+                sendSseEvent(emitter, completed, "error", Map.of("code", 500, "message", "对话暂时失败，请稍后重试"));
                 completeEmitter(emitter, completed);
             } finally {
                 // 双 ThreadLocal 彻底清理，杜绝守护线程池复用造成登录态或访客态泄漏
@@ -313,14 +311,6 @@ public class AiAssistantService {
     private static String sessionId(AiChatRequest request) {
         String supplied = request.getSessionId();
         return supplied == null || supplied.isBlank() ? UUID.randomUUID().toString() : supplied.trim();
-    }
-
-    /**
-     * 根据当前登录态与匿名访客标识构造会话归属；登录用户仅以 userId 归属，匿名会话绑定访客标识。
-     */
-    private static Owner ownerFor(String visitorId) {
-        Long userId = UserContext.getCurrentUserId();
-        return userId != null ? new Owner(userId, null) : new Owner(null, visitorId);
     }
 
     /**
@@ -432,29 +422,31 @@ public class AiAssistantService {
             if (reply == null || reply.isBlank()) {
                 reply = "我已完成数据查询，请查看下方为您整理的卡片信息。";
             }
-            conversation.appendTurn(userMessage, reply);
+            reply = config.redactApiKey(reply);
+            conversation.appendTurn(config.redactApiKey(userMessage), reply);
 
             List<AiCard> cards = AiToolContext.getCards();
             return AiChatResponse.builder()
                     .sessionId(sessionId)
                     .reply(reply)
                     .mode(MODE_SPRING_AI)
-                    .model(config.getModel())
+                    .model(config.redactApiKey(config.getModel()))
                     .toolSteps(AiToolContext.getSteps())
                     .cards(cards)
                     .followUps(buildFollowUps(cards, userMessage))
                     .pageLink(AiToolContext.getPageLink())
                     .build();
         } catch (Exception ex) {
+            // 服务端日志保留脱敏诊断信息，对外仅返回固定提示，杜绝凭据或内部细节外泄
             String safeErr = sanitizeError(ex.getMessage(), config.getApiKey());
             log.warn("Spring AI call failed (provider={}, model={}): {}", config.getProvider(), config.getModel(), safeErr);
-            String reply = "外部大模型调用暂时失败（" + safeErr + "）。请检查右上角模型配置中的 API Key、Base URL 与网络连通性，或清空 API Key 切换回本地数据引擎。";
+            String reply = "外部大模型调用暂时失败，请稍后重试或联系管理员检查模型配置。";
             List<AiCard> cards = AiToolContext.getCards();
             return AiChatResponse.builder()
                     .sessionId(sessionId)
                     .reply(reply)
                     .mode(MODE_SPRING_AI)
-                    .model(config.getModel())
+                    .model(config.redactApiKey(config.getModel()))
                     .toolSteps(AiToolContext.getSteps())
                     .cards(cards)
                     .followUps(buildFollowUps(cards, userMessage))
@@ -951,7 +943,7 @@ public class AiAssistantService {
                     .data(payload, MediaType.APPLICATION_JSON));
         } catch (Exception ex) {
             completed.set(true);
-            log.debug("SSE send skipped/failed for event {}: {}", eventName, ex.getMessage());
+            log.debug("SSE event send failed: {}", eventName);
         }
     }
 
@@ -1141,7 +1133,7 @@ public class AiAssistantService {
     }
 
     /**
-     * 脱敏异常信息中的明文 API Key 并截断长度，防止敏感密钥通过同步或 SSE error 事件外泄。
+     * 脱敏异常信息中的明文 API Key 并截断长度，仅用于服务端日志，防止敏感密钥写入日志。
      */
     private String sanitizeError(String raw, String apiKey) {
         if (raw == null || raw.isBlank()) {
@@ -1152,5 +1144,13 @@ public class AiAssistantService {
             sanitized = sanitized.replace(apiKey, "***");
         }
         return sanitized.length() > 160 ? sanitized.substring(0, 160) + "..." : sanitized;
+    }
+
+    /**
+     * 根据当前登录态与匿名访客标识构造会话归属；登录用户仅以 userId 归属，匿名会话绑定 visitorId。
+     */
+    private static Owner ownerFor(String visitorId) {
+        Long userId = UserContext.getCurrentUserId();
+        return userId != null ? new Owner(userId, null) : new Owner(null, visitorId);
     }
 }

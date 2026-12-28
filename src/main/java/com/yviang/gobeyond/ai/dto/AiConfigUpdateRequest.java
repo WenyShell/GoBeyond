@@ -2,6 +2,7 @@ package com.yviang.gobeyond.ai.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
+import lombok.ToString;
 
 /**
  * 更新外部大模型配置或发起连通性测试的请求体。
@@ -17,7 +18,7 @@ public class AiConfigUpdateRequest {
 
     /** OpenAI 兼容接口 Base URL（需以 {@code http://} 或 {@code https://} 开头，服务端自动规范化路径） */
     private String baseUrl;
-
+    @ToString.Exclude
     /** 新的明文 API Key（可选；留空表示保留原已保存 Key，服务端仅持久化而不回传明文） */
     private String apiKey;
 

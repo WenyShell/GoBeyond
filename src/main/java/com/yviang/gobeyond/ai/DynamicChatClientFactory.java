@@ -1,5 +1,12 @@
 package com.yviang.gobeyond.ai;
 
+import com.openai.azure.AzureUrlPathMode;
+import com.openai.azure.credential.AzureApiKeyCredential;
+import com.openai.client.OpenAIClient;
+import com.openai.client.OpenAIClientImpl;
+import com.openai.core.ClientOptions;
+import com.openai.core.LogLevel;
+import com.openai.core.http.HttpClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -8,16 +15,16 @@ import org.springframework.stereotype.Component;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 动态 Spring AI {@link OpenAiChatModel} 与 {@link ChatClient} 工厂组件。
  *
  * <p><b>核心职责与缓存策略</b>：</p>
  * <ul>
- *   <li>以 {@link EffectiveAiConfig#fingerprint()} 作为缓存键，在 {@link ConcurrentHashMap} 中复用
- *       {@link OpenAiChatModel} 实例，避免高频对话重复构建底层 HTTP 客户端；</li>
+ *   <li>以经 {@link AiEndpoint#parse(String)} 校验归一化的 {@link ModelKey} 作为缓存键，单槽位复用
+ *       {@link OpenAiChatModel} 实例，避免重复构建底层 HTTP 客户端与多份明文凭据常驻内存；</li>
  *   <li>支持运行期热更新任意 OpenAI 兼容服务商（DeepSeek、通义千问 DashScope、OpenAI、智谱 GLM、Moonshot Kimi 等），
  *       配置变更时由 {@link AiConfigService} 调用 {@link #invalidateCache()} 立即失效旧实例；</li>
  *   <li>延迟初始化：无 API Key 时不创建任何远端客户端，保障本地降级模式秒级启动；</li>
@@ -37,8 +44,9 @@ public class DynamicChatClientFactory {
             "api.moonshot.cn"
     );
 
-    /** 配置指纹 -> OpenAiChatModel 并发安全缓存 */
-    private final ConcurrentHashMap<String, OpenAiChatModel> modelCache = new ConcurrentHashMap<>();
+    /** 单槽位配置缓存：仅保留当前生效一套 OpenAiChatModel，避免多份明文凭据常驻内存 */
+    private ModelKey cachedKey;
+    private OpenAiChatModel cachedModel;
 
     /**
      * 按配置指纹获取或构建缓存的 {@link OpenAiChatModel} 实例。
@@ -47,23 +55,13 @@ public class DynamicChatClientFactory {
      * @return 复用或新建的 {@link OpenAiChatModel}
      * @throws IllegalStateException 当配置为空或缺少有效 API Key 时抛出
      */
-    public OpenAiChatModel getOrCreateChatModel(EffectiveAiConfig config) {
-        if (config == null || !config.hasApiKey()) {
-            throw new IllegalStateException("未配置有效的外部大模型 API Key");
+    public synchronized OpenAiChatModel getOrCreateChatModel(EffectiveAiConfig config) {
+        ModelKey key = ModelKey.from(config);
+        if (!key.equals(cachedKey)) {
+            cachedModel = buildChatModel(key, DEFAULT_TIMEOUT);
+            cachedKey = key;
         }
-        // 先归一化 Base URL 与首尾空白，再计算指纹，防止等价配置生成重复缓存条目
-        String normalizedBaseUrl = normalizeBaseUrl(config.getBaseUrl());
-        EffectiveAiConfig normalized = EffectiveAiConfig.builder()
-                .provider(config.getProvider())
-                .baseUrl(normalizedBaseUrl)
-                .apiKey(config.getApiKey().trim())
-                .model(config.getModel())
-                .temperature(config.getTemperature())
-                .maxTokens(config.getMaxTokens())
-                .source(config.getSource())
-                .build();
-
-        return modelCache.computeIfAbsent(normalized.fingerprint(), key -> buildChatModel(normalized, DEFAULT_TIMEOUT));
+        return cachedModel;
     }
 
     /**
@@ -87,26 +85,17 @@ public class DynamicChatClientFactory {
      * @throws IllegalStateException 当配置缺少有效 API Key 时抛出
      */
     public OpenAiChatModel createEphemeralChatModel(EffectiveAiConfig config, Duration timeout) {
-        if (config == null || !config.hasApiKey()) {
-            throw new IllegalStateException("未配置有效的外部大模型 API Key");
-        }
-        EffectiveAiConfig normalized = EffectiveAiConfig.builder()
-                .provider(config.getProvider())
-                .baseUrl(normalizeBaseUrl(config.getBaseUrl()))
-                .apiKey(config.getApiKey().trim())
-                .model(config.getModel())
-                .temperature(config.getTemperature())
-                .maxTokens(config.getMaxTokens())
-                .source(config.getSource())
-                .build();
-        return buildChatModel(normalized, timeout != null ? timeout : DEFAULT_TIMEOUT);
+        ModelKey key = ModelKey.from(config);
+        Duration effectiveTimeout = timeout != null ? timeout : DEFAULT_TIMEOUT;
+        return buildChatModel(key, effectiveTimeout);
     }
 
     /**
      * 清空进程内模型实例缓存（在配置更新或重置后调用）。
      */
-    public void invalidateCache() {
-        modelCache.clear();
+    public synchronized void invalidateCache() {
+        cachedKey = null;
+        cachedModel = null;
     }
 
     /**
@@ -114,32 +103,62 @@ public class DynamicChatClientFactory {
      *
      * @return 缓存条目数
      */
-    public int getCacheSize() {
-        return modelCache.size();
+    public synchronized int getCacheSize() {
+        return cachedModel == null ? 0 : 1;
     }
 
-    private OpenAiChatModel buildChatModel(EffectiveAiConfig config, Duration timeout) {
-        OpenAiChatOptions.Builder optionsBuilder = OpenAiChatOptions.builder()
-                .baseUrl(config.getBaseUrl())
-                .apiKey(config.getApiKey())
-                .model(config.getModel())
+    private static OpenAiChatModel buildChatModel(ModelKey key, Duration timeout) {
+        return buildChatModel(key, timeout, new AiProviderHttpClient(key.endpoint().requestUrl(key.model()), timeout));
+    }
+
+    static OpenAiChatModel buildChatModel(ModelKey key, Duration timeout, HttpClient transport) {
+        ClientOptions.Builder clientOptions = ClientOptions.builder()
+                .httpClient(transport)
+                .baseUrl(key.endpoint().baseUrl())
                 .timeout(timeout)
-                .maxRetries(1);
-
-        if (config.getTemperature() != null) {
-            optionsBuilder.temperature(config.getTemperature());
+                .maxRetries(0)
+                .logLevel(LogLevel.OFF)
+                .disableTelemetry(true);
+        if (key.endpoint().usesAzureLegacyRouting()) {
+            clientOptions.credential(AzureApiKeyCredential.create(key.apiKey()))
+                    .azureUrlPathMode(AzureUrlPathMode.LEGACY).azureServiceVersion(AiEndpoint.AZURE_LEGACY_VERSION);
+        } else {
+            clientOptions.apiKey(key.apiKey());
         }
-        if (config.getMaxTokens() != null && config.getMaxTokens() > 0) {
-            optionsBuilder.maxTokens(config.getMaxTokens());
+        OpenAIClient client = new OpenAIClientImpl(clientOptions.build());
+        OpenAiChatOptions.Builder optionsBuilder = OpenAiChatOptions.builder()
+                .model(key.model());
+
+        if (key.temperature() != null) {
+            optionsBuilder.temperature(key.temperature());
+        }
+        if (key.maxTokens() != null && key.maxTokens() > 0) {
+            optionsBuilder.maxTokens(key.maxTokens());
         }
 
-        OpenAiChatOptions options = optionsBuilder.build();
-        // 日志仅记录非敏感元信息（provider/baseUrl/model），绝不输出 apiKey
-        log.info("Building Spring AI OpenAiChatModel: provider={}, baseUrl={}, model={}",
-                config.getProvider(), config.getBaseUrl(), config.getModel());
+        // 日志仅记录非敏感元信息（baseUrl/model），绝不输出 apiKey
+        log.info("Building Spring AI OpenAiChatModel: baseUrl={}, model={}",
+                key.endpoint().baseUrl(), key.model());
         return OpenAiChatModel.builder()
-                .options(options)
+                .options(optionsBuilder.build())
+                .openAiClient(client)
+                .openAiClientAsync(client.async())
                 .build();
+    }
+
+    record ModelKey(AiEndpoint endpoint, String apiKey, String model, Double temperature, Integer maxTokens) {
+        static ModelKey from(EffectiveAiConfig config) {
+            if (config == null || !config.hasApiKey()) {
+                throw new IllegalStateException("未配置有效的外部大模型 API Key");
+            }
+            return new ModelKey(AiEndpoint.parse(config.getBaseUrl()), config.getApiKey().trim(),
+                    config.getModel(), config.getTemperature(), config.getMaxTokens());
+        }
+
+        @Override
+        public String toString() {
+            return "AI client configuration";
+        }
     }
 
     /**
@@ -182,7 +201,7 @@ public class DynamicChatClientFactory {
         // 3. 针对要求显式 /v1 且路径为空的已知服务商自动补全版本号
         try {
             URI uri = URI.create(url);
-            String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
             String path = uri.getPath();
             if ((path == null || path.isEmpty() || "/".equals(path))
                     && HOSTS_REQUIRING_V1_WHEN_EMPTY_PATH.contains(host)) {

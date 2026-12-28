@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 /**
  * 单次 AI 对话的线程级工具上下文（基于 {@link ThreadLocal} 实现请求隔离）。
@@ -36,7 +37,7 @@ public final class AiToolContext {
      * 初始化当前线程的默认空上下文（无 SSE 监听器，无访客标识）。
      */
     public static void init() {
-        init(null, null);
+        init(null, null, null);
     }
 
     /**
@@ -45,7 +46,7 @@ public final class AiToolContext {
      * @param stepListener 工具执行进度回调，可为 {@code null}
      */
     public static void init(Consumer<String> stepListener) {
-        init(stepListener, null);
+        init(stepListener, (String) null);
     }
 
     /**
@@ -55,7 +56,29 @@ public final class AiToolContext {
      * @param visitorId    请求头 {@code X-Visitor-Id} 透传的匿名访客标识，可为空
      */
     public static void init(Consumer<String> stepListener, String visitorId) {
-        HOLDER.set(new ContextState(stepListener, normalizeVisitorId(visitorId)));
+        init(stepListener, visitorId, (EffectiveAiConfig) null);
+    }
+
+    /**
+     * 初始化当前线程的工具上下文，同时挂载 SSE 监听器与凭据脱敏函数（供服务端配置探测与对话链路使用）。
+     *
+     * @param stepListener 工具执行进度回调，可为 {@code null}
+     * @param config       当前生效配置，用于脱敏工具输出中的明文凭据，可为 {@code null}
+     */
+    static void init(Consumer<String> stepListener, EffectiveAiConfig config) {
+        init(stepListener, null, config);
+    }
+
+    /**
+     * 初始化当前线程的工具上下文，同时绑定访客标识与凭据脱敏函数。
+     *
+     * @param stepListener 工具执行进度回调，可为 {@code null}
+     * @param visitorId    请求头 {@code X-Visitor-Id} 透传的匿名访客标识，可为空
+     * @param config       当前生效配置，用于脱敏工具输出中的明文凭据，可为 {@code null}
+     */
+    static void init(Consumer<String> stepListener, String visitorId, EffectiveAiConfig config) {
+        UnaryOperator<String> redact = config != null && config.hasApiKey() ? config::redactApiKey : null;
+        HOLDER.set(new ContextState(stepListener, normalizeVisitorId(visitorId), redact));
     }
 
     /**
@@ -91,7 +114,7 @@ public final class AiToolContext {
         }
         ContextState state = HOLDER.get();
         if (state != null) {
-            state.emitStatus(status);
+            state.emitStatus(state.safeText(status));
         }
     }
 
@@ -106,8 +129,9 @@ public final class AiToolContext {
         }
         ContextState state = HOLDER.get();
         if (state != null) {
-            state.toolSteps.add(step);
-            state.emitStatus(step);
+            String safeStep = state.safeText(step);
+            state.toolSteps.add(safeStep);
+            state.emitStatus(safeStep);
         }
     }
 
@@ -122,7 +146,7 @@ public final class AiToolContext {
         }
         ContextState state = HOLDER.get();
         if (state != null) {
-            state.cards.add(card);
+            state.cards.add(state.safeCard(card));
         }
     }
 
@@ -140,9 +164,9 @@ public final class AiToolContext {
         ContextState state = HOLDER.get();
         if (state != null) {
             Map<String, Object> link = new LinkedHashMap<>();
-            link.put("label", label);
-            link.put("path", path);
-            link.put("query", query != null ? new LinkedHashMap<>(query) : new LinkedHashMap<>());
+            link.put("label", state.safeText(label));
+            link.put("path", state.safeText(path));
+            link.put("query", query != null ? state.safeMap(query) : new LinkedHashMap<>());
             state.pageLink = link;
         }
     }
@@ -256,15 +280,61 @@ public final class AiToolContext {
         private final List<String> toolSteps = new ArrayList<>();
         private final List<AiCard> cards = new ArrayList<>();
         private final Consumer<String> stepListener;
+        private final UnaryOperator<String> redact;
         private String visitorId;
         private Map<String, Object> pageLink;
         private RecommendationMeta recommendationMeta;
         /** 记录最近一次已推送的 SSE 状态文本，避免紧邻的 notifyStatus/addStep 发送重复进度帧 */
         private String lastEmittedStatus;
 
-        private ContextState(Consumer<String> stepListener, String visitorId) {
+        private ContextState(Consumer<String> stepListener, String visitorId, UnaryOperator<String> redact) {
             this.stepListener = stepListener;
             this.visitorId = visitorId;
+            this.redact = redact;
+        }
+
+        private String safeText(String value) {
+            return redact == null ? value : redact.apply(value);
+        }
+
+        private AiCard safeCard(AiCard card) {
+            if (redact == null) {
+                return card;
+            }
+            return AiCard.builder()
+                    .type(safeText(card.getType())).title(safeText(card.getTitle()))
+                    .message(safeText(card.getMessage())).redirect(safeText(card.getRedirect()))
+                    .payload(safeMap(card.getPayload())).items(safeItems(card.getItems()))
+                    .orders(safeItems(card.getOrders())).inquiries(safeItems(card.getInquiries()))
+                    .build();
+        }
+
+        private List<Map<String, Object>> safeItems(List<Map<String, Object>> items) {
+            return items == null ? null : items.stream().map(this::safeMap).toList();
+        }
+
+        private Map<String, Object> safeMap(Map<String, Object> map) {
+            if (map == null) {
+                return null;
+            }
+            Map<String, Object> copy = new LinkedHashMap<>();
+            map.forEach((key, value) -> copy.put(safeText(key), safeValue(value)));
+            return copy;
+        }
+
+        private Object safeValue(Object value) {
+            if (value instanceof String text) {
+                return safeText(text);
+            }
+            if (value instanceof List<?> list) {
+                return list.stream().map(this::safeValue).toList();
+            }
+            if (value instanceof Map<?, ?> map) {
+                Map<Object, Object> copy = new LinkedHashMap<>();
+                map.forEach((key, item) -> copy.put(safeValue(key), safeValue(item)));
+                return copy;
+            }
+            return value;
         }
 
         private void emitStatus(String status) {

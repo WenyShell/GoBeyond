@@ -13,7 +13,6 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 
@@ -24,7 +23,7 @@ import java.util.List;
  * <ul>
  *   <li>读取优先级：优先读取数据库 {@code config_key='default'} 覆盖记录，读库失败或无记录时降级回退 {@link AiProperties}；</li>
  *   <li>密钥脱敏：对外统一通过 {@link AiConfigResponse} 暴露掩码（{@link #maskApiKey(String)}），绝不返回明文 API Key；</li>
- *   <li>异常清洗：连通性测试失败时强制剥离异常文本中可能回显的明文 Key（{@link #sanitizeErrorMessage(String, String)}）；</li>
+ *   <li>异常清洗：连通性测试失败时仅返回固定提示文案，绝不回显底层异常中可能携带的明文 Key；</li>
  *   <li>热更新联动：每次更新或重置持久化后立即触发 {@link DynamicChatClientFactory#invalidateCache()} 清理旧模型缓存。</li>
  * </ul>
  *
@@ -43,6 +42,7 @@ public class AiConfigService {
 
     /** 配置来源枚举值：来自 application.yml 默认属性 */
     public static final String SOURCE_DEFAULT = "default";
+    private static final String KEY_MASK = "****";
 
     /** 内置主流 OpenAI 兼容服务商预设列表 */
     private static final List<AiModelPreset> BUILTIN_PRESETS = List.of(
@@ -65,31 +65,46 @@ public class AiConfigService {
      * @return 当前生效的内部配置对象
      */
     public EffectiveAiConfig getEffectiveConfig() {
-        AiModelConfig dbConfig = null;
         try {
-            dbConfig = aiModelConfigMapper.selectByConfigKey(DEFAULT_CONFIG_KEY);
-        } catch (Exception ex) {
-            log.warn("Failed to load ai_model_config from database, falling back to YAML defaults: {}", ex.getMessage());
+            return readEffectiveConfig();
+        } catch (RuntimeException ex) {
+            log.warn("无法读取已保存的 AI 配置，使用默认配置");
+            return defaultConfig();
         }
+    }
 
-        if (dbConfig != null) {
-            return EffectiveAiConfig.builder()
-                    .provider(firstNonBlank(dbConfig.getProvider(), aiProperties.getProvider(), "deepseek"))
-                    .baseUrl(DynamicChatClientFactory.normalizeBaseUrl(
-                            firstNonBlank(dbConfig.getBaseUrl(), aiProperties.getBaseUrl(), "https://api.deepseek.com")))
-                    .apiKey(trimToEmpty(dbConfig.getApiKey()))
-                    .model(firstNonBlank(dbConfig.getModel(), aiProperties.getModel(), "deepseek-chat"))
-                    .temperature(dbConfig.getTemperature() != null ? dbConfig.getTemperature() : defaultTemperature())
-                    .maxTokens(dbConfig.getMaxTokens() != null ? dbConfig.getMaxTokens() : defaultMaxTokens())
-                    .source(SOURCE_DATABASE)
-                    .build();
+    private EffectiveAiConfig readEffectiveConfig() {
+        AiModelConfig stored;
+        try {
+            stored = aiModelConfigMapper.selectByConfigKey(DEFAULT_CONFIG_KEY);
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("无法读取已保存的 AI 配置");
         }
+        EffectiveAiConfig defaults = defaultConfig();
+        if (stored == null) {
+            return defaults;
+        }
+        String storedKey = trimToEmpty(stored.getApiKey());
+        // A stored credential belongs to the stored address, even if that address is missing.
+        String baseUrl = storedKey.isEmpty() ? firstNonBlank(stored.getBaseUrl(), defaults.getBaseUrl()) : stored.getBaseUrl();
+        return EffectiveAiConfig.builder()
+                .provider(firstNonBlank(stored.getProvider(), defaults.getProvider()))
+                .baseUrl(DynamicChatClientFactory.normalizeBaseUrl(baseUrl))
+                .apiKey(storedKey)
+                .model(firstNonBlank(stored.getModel(), defaults.getModel()))
+                .temperature(stored.getTemperature() != null ? stored.getTemperature() : defaults.getTemperature())
+                .maxTokens(stored.getMaxTokens() != null ? stored.getMaxTokens() : defaults.getMaxTokens())
+                .source(SOURCE_DATABASE)
+                .build();
+    }
 
+    private EffectiveAiConfig defaultConfig() {
+        String key = trimToEmpty(aiProperties.getApiKey());
+        String baseUrl = key.isEmpty() ? firstNonBlank(aiProperties.getBaseUrl(), "https://api.deepseek.com") : aiProperties.getBaseUrl();
         return EffectiveAiConfig.builder()
                 .provider(firstNonBlank(aiProperties.getProvider(), "deepseek"))
-                .baseUrl(DynamicChatClientFactory.normalizeBaseUrl(
-                        firstNonBlank(aiProperties.getBaseUrl(), "https://api.deepseek.com")))
-                .apiKey(trimToEmpty(aiProperties.getApiKey()))
+                .baseUrl(DynamicChatClientFactory.normalizeBaseUrl(baseUrl))
+                .apiKey(key)
                 .model(firstNonBlank(aiProperties.getModel(), "deepseek-chat"))
                 .temperature(defaultTemperature())
                 .maxTokens(defaultMaxTokens())
@@ -109,23 +124,23 @@ public class AiConfigService {
     /**
      * 校验、更新并持久化外部大模型配置，同时失效动态模型缓存以实现零重启热切换。
      *
-     * <p>若请求中未传入新的 {@code apiKey}（{@code null} 或空白串），自动保留当前已存 Key，方便前端只调整模型或温度参数。</p>
+     * <p>地址不变且未传入新的 {@code apiKey}（{@code null} 或空白串）时保留当前已存 Key；
+     * 更改 Base URL 时必须提供新地址对应的 API Key，避免把旧地址凭据泄露到新服务商。</p>
      *
      * @param request 更新配置请求体
      * @return 持久化后的脱敏配置视图
-     * @throws BadRequestException 当请求为空、Base URL 非法、模型名为空或温度/Token 参数越界时抛出
+     * @throws BadRequestException 当请求为空、Base URL 非法、切换地址缺少新 Key、模型名为空或温度/Token 参数越界时抛出
      */
-    public AiConfigResponse updateConfig(AiConfigUpdateRequest request) {
+    public synchronized AiConfigResponse updateConfig(AiConfigUpdateRequest request) {
         if (request == null) {
             throw new BadRequestException("配置参数不能为空");
         }
 
-        EffectiveAiConfig current = getEffectiveConfig();
+        EffectiveAiConfig current = readEffectiveConfig();
+        AiEndpoint endpoint = AiEndpoint.parse(firstNonBlank(request.getBaseUrl(), current.getBaseUrl()));
+        String effectiveApiKey = resolveApiKey(current, endpoint, request.getApiKey());
 
         String provider = firstNonBlank(request.getProvider(), current.getProvider(), "custom");
-        String rawBaseUrl = firstNonBlank(request.getBaseUrl(), current.getBaseUrl());
-        String baseUrl = DynamicChatClientFactory.normalizeBaseUrl(rawBaseUrl);
-        validateBaseUrl(baseUrl);
 
         String model = firstNonBlank(request.getModel(), current.getModel());
         if (model.isEmpty()) {
@@ -136,7 +151,7 @@ public class AiConfigService {
         if (temperature == null) {
             temperature = defaultTemperature();
         }
-        if (temperature < 0.0 || temperature > 2.0) {
+        if (!Double.isFinite(temperature) || temperature < 0.0 || temperature > 2.0) {
             throw new BadRequestException("temperature 必须在 0.0 到 2.0 之间");
         }
 
@@ -148,26 +163,26 @@ public class AiConfigService {
             throw new BadRequestException("maxTokens 必须在 64 到 32768 之间");
         }
 
-        // 未传新 apiKey（null 或空串）时沿用已有 Key，防止前端表单留空导致误清空密钥
-        String newKey = trimToEmpty(request.getApiKey());
-        String effectiveApiKey = newKey.isEmpty() ? trimToEmpty(current.getApiKey()) : newKey;
-
         AiModelConfig entity = new AiModelConfig();
         entity.setConfigKey(DEFAULT_CONFIG_KEY);
         entity.setProvider(provider);
-        entity.setBaseUrl(baseUrl);
+        entity.setBaseUrl(endpoint.baseUrl());
         entity.setApiKey(effectiveApiKey);
         entity.setModel(model);
         entity.setTemperature(temperature);
         entity.setMaxTokens(maxTokens);
 
-        aiModelConfigMapper.upsert(entity);
-        // 配置变更后立即清空模型缓存，确保下一次对话立即按新指纹重建 ChatModel
+        try {
+            aiModelConfigMapper.upsert(entity);
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("保存 AI 配置失败");
+        }
+        // 配置变更后立即清空模型缓存，确保下一次对话立即按新配置键重建 ChatModel
         dynamicChatClientFactory.invalidateCache();
 
         return toResponse(EffectiveAiConfig.builder()
                 .provider(provider)
-                .baseUrl(baseUrl)
+                .baseUrl(endpoint.baseUrl())
                 .apiKey(effectiveApiKey)
                 .model(model)
                 .temperature(temperature)
@@ -181,10 +196,16 @@ public class AiConfigService {
      *
      * @return 重置后的脱敏默认配置视图
      */
-    public AiConfigResponse resetConfig() {
-        aiModelConfigMapper.deleteByConfigKey(DEFAULT_CONFIG_KEY);
+    public synchronized AiConfigResponse resetConfig() {
+        EffectiveAiConfig defaults = defaultConfig();
+        AiEndpoint.parse(defaults.getBaseUrl());
+        try {
+            aiModelConfigMapper.deleteByConfigKey(DEFAULT_CONFIG_KEY);
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("重置 AI 配置失败");
+        }
         dynamicChatClientFactory.invalidateCache();
-        return getConfigView();
+        return toResponse(defaults);
     }
 
     /**
@@ -196,115 +217,70 @@ public class AiConfigService {
      * @return 连通性测试结果（含耗时、模型名及脱敏提示文案）
      */
     public AiConfigTestResponse testConnection(AiConfigUpdateRequest request) {
-        EffectiveAiConfig current = getEffectiveConfig();
-
-        String provider = request != null ? firstNonBlank(request.getProvider(), current.getProvider()) : current.getProvider();
-        String baseUrl = DynamicChatClientFactory.normalizeBaseUrl(
-                request != null ? firstNonBlank(request.getBaseUrl(), current.getBaseUrl()) : current.getBaseUrl()
-        );
-        String model = request != null ? firstNonBlank(request.getModel(), current.getModel()) : current.getModel();
-        Double temperature = (request != null && request.getTemperature() != null) ? request.getTemperature() : current.getTemperature();
-        String apiKey = (request != null && !trimToEmpty(request.getApiKey()).isEmpty())
-                ? trimToEmpty(request.getApiKey())
-                : trimToEmpty(current.getApiKey());
-
-        if (apiKey.isEmpty()) {
-            return AiConfigTestResponse.builder()
-                    .ok(false)
-                    .latencyMs(0)
-                    .model(model)
-                    .message("请先填写 API Key")
-                    .build();
+        if (request == null) {
+            request = new AiConfigUpdateRequest();
         }
-
-        if (baseUrl.isEmpty() || (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://"))) {
-            return AiConfigTestResponse.builder()
-                    .ok(false)
-                    .latencyMs(0)
-                    .model(model)
-                    .message("Base URL 格式不合法，必须以 http:// 或 https:// 开头")
-                    .build();
+        EffectiveAiConfig current = readEffectiveConfig();
+        AiEndpoint endpoint;
+        String apiKey;
+        try {
+            endpoint = AiEndpoint.parse(firstNonBlank(request.getBaseUrl(), current.getBaseUrl()));
+            apiKey = resolveApiKey(current, endpoint, request.getApiKey());
+        } catch (BadRequestException ex) {
+            return testResponse(false, 0, null, ex.getMessage());
+        }
+        if (apiKey.isEmpty()) {
+            return testResponse(false, 0, null, "请先填写 API Key");
         }
 
         EffectiveAiConfig probeConfig = EffectiveAiConfig.builder()
-                .provider(provider)
-                .baseUrl(baseUrl)
+                .provider(firstNonBlank(request.getProvider(), current.getProvider()))
+                .baseUrl(endpoint.baseUrl())
                 .apiKey(apiKey)
-                .model(model)
-                .temperature(temperature != null ? temperature : 0.2)
+                .model(firstNonBlank(request.getModel(), current.getModel()))
+                .temperature(request.getTemperature() != null ? request.getTemperature() : current.getTemperature())
                 .maxTokens(16)
                 .source("probe")
                 .build();
 
         long startNanos = System.nanoTime();
+        String safeModel = current.redactApiKey(probeConfig.redactApiKey(probeConfig.getModel()));
         try {
             OpenAiChatModel chatModel = dynamicChatClientFactory.createEphemeralChatModel(probeConfig, Duration.ofSeconds(15));
-            String reply = ChatClient.builder(chatModel).build()
+            ChatClient.builder(chatModel).build()
                     .prompt()
                     .user("Reply OK")
                     .call()
                     .content();
             long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-            String preview = reply != null ? reply.trim() : "OK";
-            if (preview.length() > 60) {
-                preview = preview.substring(0, 60) + "...";
-            }
-            return AiConfigTestResponse.builder()
-                    .ok(true)
-                    .latencyMs(latencyMs)
-                    .model(model)
-                    .message("连接成功，模型响应：" + preview)
-                    .build();
+            return testResponse(true, latencyMs, safeModel, "连接成功");
         } catch (Exception ex) {
             long latencyMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
-            // 仅记录脱敏后的错误信息，避免底层 HTTP 客户端异常将 API Key 写入日志
-            String safeErr = sanitizeErrorMessage(ex.getMessage(), apiKey);
-            log.warn("AI config test failed for provider={}, baseUrl={}, model={}: {}",
-                    provider, baseUrl, model, safeErr);
-            return AiConfigTestResponse.builder()
-                    .ok(false)
-                    .latencyMs(latencyMs)
-                    .model(model)
-                    .message("连接失败：" + safeErr)
-                    .build();
+            // 仅记录固定文案，避免底层 HTTP 客户端异常将地址或明文 API Key 写入日志
+            log.warn("AI 配置连通性测试失败");
+            return testResponse(false, latencyMs, safeModel, "连接失败，请检查地址、凭证与模型配置");
         }
     }
 
     /**
-     * 对 API Key 执行前端展示级脱敏（例如 {@code sk-****1234}），兼顾超短 Key 与空串边界。
+     * 对 API Key 执行前端展示级脱敏（固定掩码，杜绝长短密钥指纹侧信道）。
      *
      * @param apiKey 原始明文 API Key
      * @return 脱敏掩码字符串；为空时返回空串
      */
     public static String maskApiKey(String apiKey) {
-        String key = trimToEmpty(apiKey);
-        if (key.isEmpty()) {
-            return "";
-        }
-        int len = key.length();
-        if (len <= 4) {
-            return "****";
-        }
-        if (len <= 8) {
-            return key.substring(0, 2) + "****" + key.substring(len - 2);
-        }
-        return key.substring(0, 3) + "****" + key.substring(len - 4);
+        return trimToEmpty(apiKey).isEmpty() ? "" : KEY_MASK;
     }
 
-    /**
-     * 获取内置主流大模型服务商预设列表。
-     *
-     * @return 不可变预设列表
-     */
-    public static List<AiModelPreset> getPresets() {
-        return BUILTIN_PRESETS;
+    private static AiConfigTestResponse testResponse(boolean ok, long latencyMs, String model, String message) {
+        return AiConfigTestResponse.builder().ok(ok).latencyMs(latencyMs).model(model).message(message).build();
     }
 
     private AiConfigResponse toResponse(EffectiveAiConfig config) {
         return AiConfigResponse.builder()
-                .provider(config.getProvider())
-                .baseUrl(config.getBaseUrl())
-                .model(config.getModel())
+                .provider(config.redactApiKey(config.getProvider()))
+                .baseUrl(config.redactApiKey(safeBaseUrl(config.getBaseUrl())))
+                .model(config.redactApiKey(config.getModel()))
                 .temperature(config.getTemperature())
                 .maxTokens(config.getMaxTokens())
                 .apiKeyMasked(maskApiKey(config.getApiKey()))
@@ -314,38 +290,28 @@ public class AiConfigService {
                 .build();
     }
 
-    private void validateBaseUrl(String baseUrl) {
-        if (baseUrl == null || baseUrl.isEmpty()) {
-            throw new BadRequestException("Base URL 不能为空");
+    private static String resolveApiKey(EffectiveAiConfig current, AiEndpoint target, String supplied) {
+        String currentKey = trimToEmpty(current.getApiKey());
+        String newKey = trimToEmpty(supplied);
+        if (KEY_MASK.equals(newKey)) {
+            newKey = "";
         }
-        if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
-            throw new BadRequestException("Base URL 必须以 http:// 或 https:// 开头");
+        if (!target.baseUrl().equals(safeBaseUrl(current.getBaseUrl()))
+                && (newKey.isEmpty() || newKey.equals(currentKey))) {
+            throw new BadRequestException("更改 Base URL 时，请提供新地址对应的 API Key");
         }
-        try {
-            URI uri = URI.create(baseUrl);
-            if (uri.getHost() == null || uri.getHost().isBlank()) {
-                throw new BadRequestException("Base URL 缺少合法主机名");
-            }
-        } catch (IllegalArgumentException ex) {
-            throw new BadRequestException("Base URL 格式不合法");
+        if (!newKey.isEmpty() && !newKey.chars().allMatch(character -> character >= 33 && character <= 126)) {
+            throw new BadRequestException("API Key 格式不合法");
         }
+        return newKey.isEmpty() ? currentKey : newKey;
     }
 
-    /**
-     * 清洗异常信息中的明文 API Key 并截断长度，防止敏感凭据随错误提示回传前端。
-     */
-    private String sanitizeErrorMessage(String rawMessage, String apiKey) {
-        if (rawMessage == null || rawMessage.isBlank()) {
-            return "请检查 Base URL、API Key 与模型名称是否正确";
+    private static String safeBaseUrl(String raw) {
+        try {
+            return AiEndpoint.parse(raw).baseUrl();
+        } catch (BadRequestException ex) {
+            return "";
         }
-        String sanitized = rawMessage;
-        if (apiKey != null && !apiKey.isEmpty()) {
-            sanitized = sanitized.replace(apiKey, "***");
-        }
-        if (sanitized.length() > 180) {
-            sanitized = sanitized.substring(0, 180) + "...";
-        }
-        return sanitized;
     }
 
     private Double defaultTemperature() {

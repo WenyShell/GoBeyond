@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 /**
  * 服务端内部使用的生效大模型配置快照。
@@ -22,7 +23,7 @@ public class EffectiveAiConfig {
 
     /** 规范化后的 OpenAI 兼容 Base URL */
     private String baseUrl;
-
+    @ToString.Exclude
     /** 明文 API Key（敏感信息，禁止外泄） */
     private String apiKey;
 
@@ -66,5 +67,9 @@ public class EffectiveAiConfig {
 
     private String safe(String v) {
         return v == null ? "" : v.trim();
+    }
+
+    String redactApiKey(String value) {
+        return value != null && hasApiKey() ? value.replace(apiKey.trim(), "****") : value;
     }
 }

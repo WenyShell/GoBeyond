@@ -1,6 +1,7 @@
 package com.yviang.gobeyond.ai;
 
 import lombok.Data;
+import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -19,7 +20,7 @@ public class AiProperties {
 
     /** 默认 OpenAI 兼容协议 Base URL */
     private String baseUrl = "https://api.deepseek.com";
-
+    @ToString.Exclude
     /** 默认 API Key（留空时系统自动以本地数据引擎模式运行，实现零外部依赖秒级启动） */
     private String apiKey = "";
 

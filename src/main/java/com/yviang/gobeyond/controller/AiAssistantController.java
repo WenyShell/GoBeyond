@@ -22,6 +22,7 @@ import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -129,7 +130,8 @@ public class AiAssistantController {
     }
 
     /**
-     * 更新并持久化外部大模型配置（未传新 {@code apiKey} 时保留现有已存 Key，并立即失效模型缓存实现热更新）。
+     * 更新并持久化外部大模型配置（地址不变且未传新 {@code apiKey} 时保留现有已存 Key；
+     * 更改地址时必须提供新地址对应的 Key，并立即失效模型缓存实现热更新）。
      *
      * @param request 配置更新请求体
      * @return 更新后的脱敏配置视图
@@ -180,6 +182,12 @@ public class AiAssistantController {
         // SSE 端点声明 produces=text/event-stream，拒绝时强制输出 JSON 错误体保持统一契约
         return ResponseEntity.status(403).contentType(MediaType.APPLICATION_JSON)
                 .body(Result.error(403, ex.getMessage()));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Result<Void>> invalidRequestBody() {
+        return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON)
+                .body(Result.error(400, "请求体格式错误或字段类型不合法"));
     }
 
     private static void requireAdmin() {
