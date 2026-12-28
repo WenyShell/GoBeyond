@@ -111,4 +111,11 @@
         SELECT COUNT(*) FROM user WHERE phone = #{phone} AND is_deleted = 0
     </select>
 
+    <update id="updatePreferences">
+        UPDATE user
+        SET preferences = #{preferences},
+            update_time = NOW()
+        WHERE id = #{id} AND is_deleted = 0
+    </update>
+
 </mapper>

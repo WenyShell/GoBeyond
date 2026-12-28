@@ -26,7 +26,15 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 咨询服务实现类
+ * 旅游咨询领域服务实现类。
+ *
+ * <p><b>安全与数据约束</b>：</p>
+ * <ul>
+ *   <li>咨询提交与查询均强制绑定 {@code userId}，详情接口执行归属权校验防止越权查看；</li>
+ *   <li>来源追踪：当附带 {@code source} 与 {@code sourceId} 时，自动拼接规范前缀
+ *       {@code [source=tour_detail|destination_detail id=N]\n}，供运营回复与混合推荐隐式画像解析；</li>
+ *   <li>落库后回查确认主键与编号已持久化，防止静默写丢。</li>
+ * </ul>
  */
 @Service
 @RequiredArgsConstructor
@@ -64,6 +72,16 @@ public class InquiryServiceImpl implements InquiryService {
 
     private final InquiryMapper inquiryMapper;
 
+    /**
+     * 校验并持久化用户咨询单，自动生成唯一咨询编号及规范来源前缀。
+     *
+     * @param request 咨询提交请求体
+     * @param userId  当前登录用户ID
+     * @return 落库回查后的咨询回执对象
+     * @throws UnauthorizedException 未登录时抛出
+     * @throws BadRequestException   姓名、电话、类型、邮箱、出行日期、来源或内容不合法时抛出
+     * @throws WriteRejectedException 数据库插入或回查失败时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public InquiryCreateResponse submitInquiry(InquiryCreateRequest request, Long userId) {
@@ -104,6 +122,7 @@ public class InquiryServiceImpl implements InquiryService {
             throw new WriteRejectedException("咨询提交未被保存，请稍后重试");
         }
 
+        // 写后回查，确保数据库触发的默认值与生成主键完整可见
         Inquiry persisted = inquiryMapper.selectById(inquiry.getId());
         if (persisted == null || persisted.getId() == null || persisted.getInquiryNo() == null) {
             throw new WriteRejectedException("咨询提交未被保存，请稍后重试");
@@ -111,6 +130,13 @@ public class InquiryServiceImpl implements InquiryService {
         return InquiryCreateResponse.from(persisted);
     }
 
+    /**
+     * 查询当前登录用户的全部咨询记录（按创建时间倒序）。
+     *
+     * @param userId 当前登录用户ID
+     * @return 咨询响应列表
+     * @throws UnauthorizedException 未登录时抛出
+     */
     @Override
     public List<InquiryCreateResponse> getMyInquiries(Long userId) {
         if (userId == null) {
@@ -125,6 +151,16 @@ public class InquiryServiceImpl implements InquiryService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * 查询单条咨询详情并强制校验用户归属权。
+     *
+     * @param inquiryId 咨询ID
+     * @param userId    当前登录用户ID
+     * @return 咨询详情
+     * @throws UnauthorizedException 未登录时抛出
+     * @throws NotFoundException     咨询记录不存在时抛出
+     * @throws ForbiddenException    咨询记录不属于当前用户时抛出
+     */
     @Override
     public InquiryCreateResponse getInquiryDetailForUser(Long inquiryId, Long userId) {
         if (userId == null) {
@@ -240,6 +276,9 @@ public class InquiryServiceImpl implements InquiryService {
         return peopleCount;
     }
 
+    /**
+     * 构造标准化来源追踪前缀，要求 {@code source} 与 {@code sourceId} 成对出现。
+     */
     private String buildSourcePrefix(String rawSource, Long sourceId) {
         String source = trimToNull(rawSource);
         if (source == null && sourceId == null) {
@@ -269,6 +308,9 @@ public class InquiryServiceImpl implements InquiryService {
         return normalized;
     }
 
+    /**
+     * 生成高熵唯一咨询编号（{@code INQ} + 17位毫秒时间戳 + 10位安全随机十六进制）。
+     */
     private String generateInquiryNo() {
         byte[] randomBytes = new byte[5];
         SECURE_RANDOM.nextBytes(randomBytes);

@@ -10,6 +10,7 @@ import com.yviang.gobeyond.ai.AiToolContext;
 import com.yviang.gobeyond.ai.AiTravelTools;
 import com.yviang.gobeyond.ai.DynamicChatClientFactory;
 import com.yviang.gobeyond.ai.dto.AiCard;
+import com.yviang.gobeyond.ai.dto.AiChatRequest;
 import com.yviang.gobeyond.common.JwtUtil;
 import com.yviang.gobeyond.controller.AiAssistantController;
 import com.yviang.gobeyond.dto.PageResult;
@@ -43,9 +44,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -62,9 +65,14 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -498,6 +506,55 @@ class AiAssistantV2UnitTest {
         SseFrame errFrame = errFrames.stream().filter(f -> "error".equals(f.event)).findFirst().orElseThrow();
         JsonNode errJson = objectMapper.readTree(errFrame.data);
         assertEquals("对话消息不能为空", errJson.get("message").asText());
+    }
+
+    @Test
+    void chatStream_clearsCurrentThreadUserContextAfterReturningEmitter() {
+        AiAssistantService mockAiService = mock(AiAssistantService.class);
+        AiConfigService mockConfigService = mock(AiConfigService.class);
+        AiAssistantController controller = new AiAssistantController(mockAiService, mockConfigService);
+
+        AiChatRequest request = new AiChatRequest();
+        request.setSessionId("sse-ctx-clear-ok");
+        request.setMessage("查一下我的订单");
+        SseEmitter expectedEmitter = new SseEmitter();
+        when(mockAiService.chatStream(request, alice, "visitor-ctx-ok")).thenReturn(expectedEmitter);
+
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        UserContext.set(alice);
+        assertSame(alice, UserContext.get());
+
+        SseEmitter actualEmitter = controller.chatStream(request, "visitor-ctx-ok", response);
+
+        assertSame(expectedEmitter, actualEmitter);
+        assertEquals("UTF-8", response.getCharacterEncoding());
+        verify(mockAiService).chatStream(request, alice, "visitor-ctx-ok");
+        assertNull(UserContext.get(), "chatStream 返回 SseEmitter 后必须立即清理当前 Servlet 线程的 UserContext");
+    }
+
+    @Test
+    void chatStream_clearsCurrentThreadUserContextWhenServiceThrows() {
+        AiAssistantService mockAiService = mock(AiAssistantService.class);
+        AiConfigService mockConfigService = mock(AiConfigService.class);
+        AiAssistantController controller = new AiAssistantController(mockAiService, mockConfigService);
+
+        AiChatRequest request = new AiChatRequest();
+        request.setSessionId("sse-ctx-clear-err");
+        request.setMessage("查一下我的订单");
+        when(mockAiService.chatStream(request, alice, "visitor-ctx-err"))
+                .thenThrow(new IllegalStateException("SSE executor unavailable"));
+
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        UserContext.set(alice);
+        assertSame(alice, UserContext.get());
+
+        IllegalStateException ex = assertThrows(
+                IllegalStateException.class,
+                () -> controller.chatStream(request, "visitor-ctx-err", response)
+        );
+
+        assertEquals("SSE executor unavailable", ex.getMessage());
+        assertNull(UserContext.get(), "chatStream 抛出异常时 finally 块也必须清理当前线程的 UserContext");
     }
 
     @Test

@@ -325,6 +325,14 @@
               <Button size="small" @click="router.push('/tours')">继续浏览</Button>
             </div>
 
+            <div class="profile-preference-strip">
+              <div class="preference-strip-copy">
+                <strong>我的旅行偏好</strong>
+                <span class="preference-strip-summary">{{ preferenceSummary || '暂未设置偏好，设置后首页和线路列表会更合你心意' }}</span>
+              </div>
+              <button type="button" class="travel-text-action" @click="openTravelPreferences">调整偏好</button>
+            </div>
+
             <div v-if="favoritesCount === 0" class="state-box">
               <Icon name="heart" :size="42" color="#cbd5e1" />
               <h3>心愿单还是空的</h3>
@@ -351,6 +359,7 @@
                       <span class="fav-meta">{{ item.meta }}</span>
                       <div class="fav-foot">
                         <strong class="fav-price">¥{{ item.price }}<small>起</small></strong>
+                        <CompareToggle :tour="item" scene="favorites" variant="compact" />
                         <button
                           type="button"
                           class="unfav-btn"
@@ -509,10 +518,13 @@
 </template>
 
 <script setup>
+/** 个人中心展示订单、咨询、心愿收藏与账号资料。无 Props 或 Emits，标签页由路由同步。 */
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Button, Icon } from '@/components/ui'
 import TrendChart from '@/components/TrendChart.vue'
+import CompareToggle from '@/components/CompareToggle.vue'
+import { openTravelPreferences, preferencesChanged, readPreferences, summarizePreferences } from '@/utils/preferences'
 import { inquiryApi, orderApi, userApi } from '@/api'
 import { Message } from '@/utils/message'
 import { clearAuthSession } from '@/router/inquiryReturn'
@@ -618,6 +630,7 @@ const expandedInquiries = ref(new Set())
 
 const favorites = ref(getFavorites())
 const favoritesCount = computed(() => favorites.value.tours.length + favorites.value.destinations.length)
+const preferenceSummary = ref(summarizePreferences(readPreferences()))
 
 const orderTrend = computed(() => aggregateUserOrderTrend(orders.value))
 
@@ -640,6 +653,10 @@ const filteredOrders = computed(() => {
 
 const syncFavorites = () => {
   favorites.value = getFavorites()
+}
+
+const syncPreferenceSummary = () => {
+  preferenceSummary.value = summarizePreferences(readPreferences())
 }
 
 const handleRemoveFavorite = (type, id, title) => {
@@ -914,13 +931,18 @@ watch(
 onMounted(() => {
   Promise.all([fetchProfile(), fetchOrders(), fetchInquiries()])
   syncFavorites()
+  syncPreferenceSummary()
   window.addEventListener('favorites-changed', syncFavorites)
   window.addEventListener('auth-changed', syncFavorites)
+  window.addEventListener('auth-changed', syncPreferenceSummary)
+  window.addEventListener(preferencesChanged, syncPreferenceSummary)
 })
 
 onUnmounted(() => {
   window.removeEventListener('favorites-changed', syncFavorites)
   window.removeEventListener('auth-changed', syncFavorites)
+  window.removeEventListener('auth-changed', syncPreferenceSummary)
+  window.removeEventListener(preferencesChanged, syncPreferenceSummary)
 })
 </script>
 
@@ -1496,11 +1518,37 @@ onUnmounted(() => {
 
 .fav-foot {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   justify-content: space-between;
   align-items: center;
   margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid #f1f5f9;
+}
+
+.profile-preference-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 15px;
+  margin-bottom: 18px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+}
+
+.preference-strip-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.preference-strip-summary {
+  font-size: 0.84rem;
+  color: var(--text-secondary);
 }
 
 .fav-price {

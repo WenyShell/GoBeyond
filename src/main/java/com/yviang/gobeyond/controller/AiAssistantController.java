@@ -22,12 +22,22 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
- * GoBeyond Spring AI 智能旅行助理 REST 控制器
+ * GoBeyond Spring AI 智能旅行助理 REST 控制器。
+ *
+ * <p><b>鉴权与访客标识契约</b>（配合 {@code AuthInterceptor} 执行）：</p>
+ * <ul>
+ *   <li>可选鉴权接口（匿名可用；携带有效 Bearer Token 自动绑定登录用户画像，同时读取 {@code X-Visitor-Id} 透传匿名访客会话）：
+ *       {@code POST /api/ai/chat}、{@code POST /api/ai/chat/stream}；</li>
+ *   <li>严格鉴权写接口（两步确认第二步，必须登录，强归属 {@link UserContext#getCurrentUserId()}）：
+ *       {@code POST /api/ai/actions/confirm-order}、{@code POST /api/ai/actions/confirm-inquiry}；</li>
+ *   <li>配置管理与会话清理接口：提供脱敏配置查询、热更新、重置、连通性测试与单会话记忆清理。</li>
+ * </ul>
  */
 @RestController
 @RequestMapping("/api/ai")
@@ -38,26 +48,54 @@ public class AiAssistantController {
     private final AiConfigService aiConfigService;
 
     /**
-     * 多轮智能对话（匿名可用；若携带有效 Bearer Token 自动绑定登录态）
+     * 多轮智能对话同步接口（匿名可用；携带有效 Bearer Token 自动绑定登录态，同时透传 {@code X-Visitor-Id}）。
+     *
+     * @param request   对话请求体（含 {@code sessionId} 与 {@code message}）
+     * @param visitorId 请求头 {@code X-Visitor-Id} 提供的匿名访客标识（可选）
+     * @return 统一包装后的 {@link AiChatResponse}（含 Markdown 回复、富卡片、追问与站内直达链接）
      */
     @PostMapping("/chat")
-    public Result<AiChatResponse> chat(@RequestBody AiChatRequest request) {
-        return Result.success(aiAssistantService.chat(request));
+    public Result<AiChatResponse> chat(
+            @RequestBody AiChatRequest request,
+            @RequestHeader(value = "X-Visitor-Id", required = false) String visitorId
+    ) {
+        return Result.success(aiAssistantService.chat(request, visitorId));
     }
 
     /**
-     * 多轮智能对话 SSE 流式接口（匿名可用；在 Servlet 线程捕获 UserContext 并透传至异步工作线程）
+     * 多轮智能对话 SSE 流式接口（依次推送 {@code status -> delta -> done} 事件，异常时推送 {@code error}）。
+     *
+     * <p>由于 SSE 执行切换至独立异步线程池，必须在当前 Servlet 请求线程先捕获 {@link UserContext#get()}
+     * 与 {@code X-Visitor-Id} 请求头，再显式透传至 {@link AiAssistantService#chatStream(AiChatRequest, User, String)}，
+     * 并在 {@code finally} 中立即清理当前 Servlet 线程的 {@link UserContext}，防止 Tomcat 异步线程交接期
+     * {@code ThreadLocal} 残留。</p>
+     *
+     * @param request   对话请求体
+     * @param visitorId 请求头 {@code X-Visitor-Id} 提供的匿名访客标识（可选）
+     * @param response  Servlet 响应对象，用于显式声明 UTF-8 字符集避免中文事件流乱码
+     * @return 异步推送事件流的 {@link SseEmitter}
      */
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter chatStream(@RequestBody AiChatRequest request,
-                                 jakarta.servlet.http.HttpServletResponse response) {
-        response.setCharacterEncoding("UTF-8");
-        User currentUser = UserContext.get();
-        return aiAssistantService.chatStream(request, currentUser);
+    public SseEmitter chatStream(
+            @RequestBody AiChatRequest request,
+            @RequestHeader(value = "X-Visitor-Id", required = false) String visitorId,
+            jakarta.servlet.http.HttpServletResponse response
+    ) {
+        try {
+            response.setCharacterEncoding("UTF-8");
+            // 在 Servlet 线程捕获 ThreadLocal 中的当前登录用户，交由服务层在异步线程恢复并清理
+            User currentUser = UserContext.get();
+            return aiAssistantService.chatStream(request, currentUser, visitorId);
+        } finally {
+            // 纵深防御：在返回 SseEmitter 交出 Servlet 线程前立即清理 UserContext，防止 Tomcat 异步线程交接期 ThreadLocal 残留
+            UserContext.clear();
+        }
     }
 
     /**
-     * 获取当前生效模型配置（脱敏，绝不返回明文 apiKey）
+     * 获取当前生效的外部大模型配置视图（严格脱敏，绝不返回明文 {@code apiKey}）。
+     *
+     * @return 脱敏配置视图与内置服务商预设列表
      */
     @GetMapping("/config")
     public Result<AiConfigResponse> getConfig() {
@@ -65,7 +103,10 @@ public class AiAssistantController {
     }
 
     /**
-     * 更新并持久化外部模型配置（未传新 apiKey 时保留现有已存 Key）
+     * 更新并持久化外部大模型配置（未传新 {@code apiKey} 时保留现有已存 Key，并立即失效模型缓存实现热更新）。
+     *
+     * @param request 配置更新请求体
+     * @return 更新后的脱敏配置视图
      */
     @PutMapping("/config")
     public Result<AiConfigResponse> updateConfig(@RequestBody AiConfigUpdateRequest request) {
@@ -73,7 +114,9 @@ public class AiAssistantController {
     }
 
     /**
-     * 重置回 application.yml 默认模型配置
+     * 重置回 {@code application.yml} 默认模型配置（删除数据库覆盖记录并清空动态模型缓存）。
+     *
+     * @return 重置后的脱敏默认配置视图
      */
     @PostMapping("/config/reset")
     public Result<AiConfigResponse> resetConfig() {
@@ -81,7 +124,10 @@ public class AiAssistantController {
     }
 
     /**
-     * 测试外部模型连通性
+     * 测试外部大模型接口连通性与延迟（未传字段回退当前已生效配置）。
+     *
+     * @param request 可选临时待测配置；缺省时测试当前已保存配置
+     * @return 连通性测试结果
      */
     @PostMapping("/config/test")
     public Result<AiConfigTestResponse> testConfig(@RequestBody(required = false) AiConfigUpdateRequest request) {
@@ -89,7 +135,10 @@ public class AiAssistantController {
     }
 
     /**
-     * 清空指定会话的滑窗记忆
+     * 清空指定会话的滑窗多轮对话记忆。
+     *
+     * @param sessionId 会话唯一标识
+     * @return 空成功响应
      */
     @DeleteMapping("/sessions/{sessionId}")
     public Result<Void> clearSession(@PathVariable String sessionId) {
@@ -98,7 +147,11 @@ public class AiAssistantController {
     }
 
     /**
-     * 两步确认生单（严格鉴权，未登录由 AuthInterceptor 拦截返回 401）
+     * 两步确认生单接口（严格鉴权；复用订单服务校验与服务端算价并落库，返回 {@code order_receipt} 回执卡）。
+     *
+     * @param request 用户核对确认后的订单创建请求体
+     * @return 包含真实订单号与回执卡片的 {@link AiActionConfirmResponse}
+     * @throws UnauthorizedException 当当前请求未通过登录鉴权时抛出
      */
     @PostMapping("/actions/confirm-order")
     public Result<AiActionConfirmResponse> confirmOrder(@RequestBody OrderCreateRequest request) {
@@ -110,7 +163,11 @@ public class AiAssistantController {
     }
 
     /**
-     * 两步确认提交咨询（严格鉴权，未登录由 AuthInterceptor 拦截返回 401）
+     * 两步确认提交咨询接口（严格鉴权；复用咨询服务校验与来源追踪规范并落库，返回 {@code inquiry_receipt} 回执卡）。
+     *
+     * @param request 用户核对确认后的咨询提交请求体
+     * @return 包含真实咨询编号与回执卡片的 {@link AiActionConfirmResponse}
+     * @throws UnauthorizedException 当当前请求未通过登录鉴权时抛出
      */
     @PostMapping("/actions/confirm-inquiry")
     public Result<AiActionConfirmResponse> confirmInquiry(@RequestBody InquiryCreateRequest request) {

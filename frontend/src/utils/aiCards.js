@@ -1,6 +1,11 @@
-import { calcChildPrice, formatMeals as formatItineraryMeals } from './normalize.js'
+import { calcChildPrice, formatMeals as formatItineraryMeals, normalizeTags } from './normalize.js'
 import { inquiryTypes } from './inquiry.js'
 
+/**
+ * 兼容直传、payload 和 data 三种富卡片结构。
+ * @param {object} rawCard 原始卡片。
+ * @returns {object} 无效卡片返回空对象，数组放入 items 与 tours。
+ */
 export function unwrapCardPayload(rawCard) {
   if (!rawCard || typeof rawCard !== 'object') return {}
   const inner =
@@ -23,10 +28,31 @@ export function unwrapCardPayload(rawCard) {
   return rawCard
 }
 
+/**
+ * 整理线路、行程、清单、订单和咨询富卡片。
+ * @param {object} rawCard 原始卡片。
+ * @returns {object|null} 无效卡片为空，未知类型保留原载荷。
+ */
 export function normalizeAiCard(rawCard) {
   if (!rawCard || typeof rawCard !== 'object') return null
   const type = rawCard.type || rawCard.cardType || ''
   const payload = unwrapCardPayload(rawCard)
+
+  if (type === 'tour_list') {
+    const list = [payload.tours, payload.items, payload.list].find(Array.isArray) || []
+    return {
+      type,
+      payload: {
+        ...payload,
+        tours: list.filter(item => item && typeof item === 'object').map(item => ({
+          ...item,
+          id: item.id ?? item.tourId,
+          recommendReason: item.recommendReason ?? item.reasonText,
+          matchTags: [...new Set(normalizeTags(item.matchTags))].slice(0, 2)
+        }))
+      }
+    }
+  }
 
   if (type === 'custom_itinerary') {
     return {
@@ -108,6 +134,11 @@ export function normalizeAiCard(rawCard) {
   return { type, payload }
 }
 
+/**
+ * 按当前草稿人数和单价计算预订金额。
+ * @param {object} card 标准化的订单草稿。
+ * @returns {number} 缺少可计算单价时使用后端总额，未提供总额时返回零。
+ */
 export function computeOrderDraftTotal(card) {
   if (!card || !card.form) return 0
   const adults = Math.max(1, Number(card.form.adultCount) || 1)
@@ -175,11 +206,21 @@ function normalizeDays(days) {
   }))
 }
 
+/**
+ * 格式化行程预算。
+ * @param {number|string} amount 金额。
+ * @returns {string} 数字金额补人民币符号，非数字保留文字，缺失时为空。
+ */
 export function formatItineraryBudget(amount) {
   const text = cardText(amount)
   return /^\d+(?:\.\d+)?$/.test(text) ? `¥${text}` : text
 }
 
+/**
+ * 将定制行程转换成便于复制的纯文本。
+ * @param {object} itinerary 定制行程标题、预算和每日计划。
+ * @returns {string} 缺少费用或行程时省略对应内容。
+ */
 export function itineraryToText({ title, days, peopleCount, totalBudget, budgetBreakdown, dailyPlan }) {
   const overview = [
     days && `${days} 天`,
@@ -239,11 +280,16 @@ function readPackingChecks(id) {
   }
 }
 
+/**
+ * 按卡片 ID 保存已勾选的行前物品。
+ * @param {{id:string,checkedItems:Array<string>}} checklist 卡片 ID 和勾选项。
+ * @returns {void} 存储不可写时仅保留当次页面状态。
+ */
 export function savePackingChecks({ id, checkedItems }) {
   if (!id) return
   try {
     localStorage.setItem(packingStorageKey(id), JSON.stringify(checkedItems))
   } catch {
-    // The current checklist still works when storage is unavailable.
+    // 本轮对话的清单仍可使用，跨页恢复依赖浏览器存储。
   }
 }

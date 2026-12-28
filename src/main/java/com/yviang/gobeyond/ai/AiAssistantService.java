@@ -29,6 +29,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,36 +41,63 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * GoBeyond Spring AI 智能旅行助理核心编排服务：
- * - 已配置外部 API Key 时：走真实 Spring AI ChatClient + 8 大 @Tool Function Calling（mode = "spring-ai"）
- * - 未配置外部 API Key 时：自动降级为本地数据库智能引擎（mode = "local-fallback"），同样调用真实数据库并产出结构化交互卡片
- * - 支持同步对话（POST /api/ai/chat）与 SSE 流式对话（POST /api/ai/chat/stream）
+ * GoBeyond Spring AI 智能旅行助理核心编排服务。
+ *
+ * <p><b>双引擎运行模式</b>：</p>
+ * <ul>
+ *   <li>已配置外部 API Key 时（{@code mode = "spring-ai"}）：通过 {@link DynamicChatClientFactory} 构建
+ *       Spring AI {@link ChatClient}，结合滑窗历史记忆与 {@link AiTravelTools} 10 大 {@code @Tool} 完成工具编排；</li>
+ *   <li>未配置外部 API Key 时（{@code mode = "local-fallback"}）：自动降级为本地数据库与混合推荐智能路由引擎，
+ *       复用同一套工具与卡片契约，保障无外部依赖环境下的完整交互体验。</li>
+ * </ul>
+ *
+ * <p><b>并发与 ThreadLocal 生命周期保障</b>：</p>
+ * <ul>
+ *   <li>同步对话（{@link #chat(AiChatRequest, String)}）在当前线程初始化并 {@code finally} 清理 {@link AiToolContext}；</li>
+ *   <li>SSE 流式对话（{@link #chatStream(AiChatRequest, User, String)}）将 Servlet 线程捕获的 {@link User} 与
+ *       {@code visitorId} 显式透传至守护线程池，通过 {@link AtomicBoolean} 防止超时回调与工作线程竞态重复关闭
+ *       {@link SseEmitter}，并在 {@code finally} 中同时清理 {@link AiToolContext} 与 {@link UserContext}。</li>
+ * </ul>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AiAssistantService {
 
+    /** 真实外部大模型 Function Calling 运行模式标识 */
     public static final String MODE_SPRING_AI = "spring-ai";
+
+    /** 无外部 API Key 时的本地数据库与推荐引擎降级模式标识 */
     public static final String MODE_LOCAL_FALLBACK = "local-fallback";
+
+    /** SSE 连接最长超时时间：120 秒 */
     private static final long SSE_TIMEOUT_MS = 120_000L;
 
     private static final String FALLBACK_FOOTER =
             "\n\n> 当前使用本地数据引擎，在右上角配置外部大模型 API Key 后即可开启 Spring AI 深度推理。";
 
+    /**
+     * 系统提示词：约束 10 大工具路由优先级、真实数据边界、防幻觉与去 AI 味编辑部口吻。
+     */
     private static final String SYSTEM_PROMPT = """
-            你是 GoBeyond（去远方）官方智能旅行助理，专业、热情、严谨。
+            你是 GoBeyond（去远方）官方智能旅行助理，专业、克制、严谨。
             请严格遵守以下规则：
-            1. 所有目的地、在售旅游线路、价格、行程天数与个人订单/咨询记录，必须通过工具查询真实数据库，严禁编造不存在的线路、景点或价格。
-            2. 当用户询问有哪些地方可去、推荐目的地或标签时，调用 listDestinationsAndTags。
-            3. 当用户按目的地、关键词、预算或天数找线路，或要求对比线路时，调用 searchTours。
-            4. 当用户询问某条具体线路的每日行程、亮点或费用包含/不含时，调用 getTourDetail。
-            5. 当用户询问我的订单、我的咨询、我的记录时，调用 getMyRecords。
-            6. 当用户表达下单、预订、报名意向时，先调用 draftOrder 生成确认草稿卡（两步生单，绝不宣称已下单），提醒用户在卡片中核对并确认。
-            7. 当用户表达咨询、联系旅行顾问意向时，调用 draftInquiry 生成咨询草稿卡，提醒用户在卡片中核对并提交。
-            8. 当用户要求“制定行程 / 规划几天怎么玩 / 生成定制行程单”时，调用 generateCustomItinerary 生成结构化定制行程与预算拆分卡片。
-            9. 当用户要求“打包清单 / 装备清单 / 需要带什么 / 行前准备”时，调用 generatePackingChecklist 生成可勾选行前装备清单卡片。
-            10. 输出格式规范：
+            1. 所有目的地、在售旅游线路、价格、行程天数、推荐依据与个人订单/咨询记录，必须通过工具查询真实数据库或推荐引擎，严禁编造不存在的线路、景点或价格。
+            2. 当用户提出开放式推荐诉求（如“帮我推荐 / 适合我的 / 去哪玩好 / 猜我喜欢 / 合我口味”）时，优先调用 recommendPersonalizedTours；可根据用户表述传入目的地、最高预算、天数区间或主题标签。
+            3. 当用户提出寻找“类似 / 差不多 / 同类型 / 替代 / 平替”线路的诉求时，优先调用 exploreSimilarTours。
+            4. 当用户明确询问有哪些地方可去、目的地列表或标签概况时，调用 listDestinationsAndTags。
+            5. 当用户按明确条件（目的地、关键词、预算或天数）精确筛选或对比多条线路时，调用 searchTours。
+            6. 当用户询问某条具体线路的每日行程、亮点或费用包含/不含时，调用 getTourDetail。
+            7. 当用户询问我的订单、我的咨询、我的记录时，调用 getMyRecords。
+            8. 当用户表达下单、预订、报名意向时，先调用 draftOrder 生成确认草稿卡（两步生单，绝不宣称已下单），提醒用户在卡片中核对并确认。
+            9. 当用户表达咨询、联系旅行顾问意向时，调用 draftInquiry 生成咨询草稿卡，提醒用户在卡片中核对并提交。
+            10. 当用户要求“制定行程 / 规划几天怎么玩 / 生成定制行程单”时，调用 generateCustomItinerary 生成结构化定制行程与预算拆分卡片。
+            11. 当用户要求“打包清单 / 装备清单 / 需要带什么 / 行前准备”时，调用 generatePackingChecklist 生成可勾选行前装备清单卡片。
+            12. 推荐解释防幻觉与去 AI 味红线（必须严格执行）：
+                - 正文解释推荐依据时，必须严格基于工具返回的真实 reasonText 与推荐策略说明，严禁虚构用户未产生的浏览、收藏、搜索或下单记录；
+                - 若工具明确指出当前为冷启动或匿名态，必须如实说明是按当季时令与筛选条件挑选，绝不冒充已掌握个性化画像；
+                - 绝不使用“算法匹配度 96%”“大数据洞察”“AI 猜你喜欢”“智能算法为您精准匹配”等生硬 AI 味或营销腔话术，保持自然、务实的旅行顾问表达。
+            13. 输出格式规范：
                 - 使用规范、克制的 GFM Markdown（合理使用二级/三级标题、加粗、短列表、表格、引用块）；
                 - 严禁输出任何原始 HTML 标签（如 <div>、<br>、<span>、<table> 等）；
                 - 对于已在结构化卡片中完整展示的冗长明细（如完整定制行程的逐日大段描述、装备清单的全部细项），正文只需做精炼总结、核心亮点与贴心提示，无需全文重复。
@@ -99,15 +127,34 @@ public class AiAssistantService {
         return t;
     });
 
+    /**
+     * 容器销毁时平滑关闭 SSE 异步工作线程池。
+     */
     @PreDestroy
     public void shutdownExecutor() {
         sseExecutor.shutdown();
     }
 
     /**
-     * 核心对话入口
+     * 同步对话入口（无访客标识重载，保持向后兼容）。
+     *
+     * @param request 对话请求体
+     * @return 对话响应体
+     * @throws BadRequestException 当消息为空白串时抛出
      */
     public AiChatResponse chat(AiChatRequest request) {
+        return chat(request, null);
+    }
+
+    /**
+     * 核心同步对话入口，自动按 API Key 状态分发至 Spring AI 或本地降级引擎，并在 {@code finally} 彻底清理工具上下文。
+     *
+     * @param request   对话请求体（含 {@code sessionId} 与 {@code message}）
+     * @param visitorId 请求头 {@code X-Visitor-Id} 透传的匿名访客标识（可选）
+     * @return 对话响应体（含回复正文、工具轨迹、富卡片、动态追问与站内直达链接）
+     * @throws BadRequestException 当请求对象为空或消息内容为空白串时抛出
+     */
+    public AiChatResponse chat(AiChatRequest request, String visitorId) {
         if (request == null || request.getMessage() == null || request.getMessage().trim().isEmpty()) {
             throw new BadRequestException("对话消息不能为空");
         }
@@ -118,43 +165,60 @@ public class AiAssistantService {
 
         EffectiveAiConfig config = aiConfigService.getEffectiveConfig();
 
-        AiToolContext.init();
+        AiToolContext.init(null, visitorId);
         try {
             if (!config.hasApiKey()) {
                 return handleLocalFallback(sessionId, userMessage, config);
             }
             return handleSpringAiChat(sessionId, userMessage, config);
         } finally {
+            // 无论成功或异常均必须释放 ThreadLocal，避免 Tomcat 线程复用引发上下文污染
             AiToolContext.clear();
         }
     }
 
     /**
-     * 核心 SSE 流式对话入口：
-     * 1. 在异步线程入口恢复 Servlet 线程捕获的 UserContext，finally 中彻底清理 UserContext 与 AiToolContext；
-     * 2. 依次推送 status -> delta -> done（异常时推送 error 并安全 complete）。
+     * SSE 流式对话入口（无访客标识重载，保持向后兼容）。
+     *
+     * @param request     对话请求体
+     * @param currentUser Servlet 线程捕获的当前登录用户（匿名时为 {@code null}）
+     * @return 异步事件流发射器
      */
     public SseEmitter chatStream(AiChatRequest request, User currentUser) {
+        return chatStream(request, currentUser, null);
+    }
+
+    /**
+     * 核心 SSE 流式对话入口。
+     *
+     * <ol>
+     *   <li>在独立守护线程入口恢复 Servlet 线程捕获的 {@link UserContext}，并绑定 {@code visitorId} 与状态回调至 {@link AiToolContext}；</li>
+     *   <li>按 {@code status -> delta -> done} 顺序推送事件（校验或执行失败时推送 {@code error}）；</li>
+     *   <li>使用 {@link AtomicBoolean} 协调超时、断开与正常结束三个并发路径，严防重复调用 {@link SseEmitter#complete()}；</li>
+     *   <li>在 {@code finally} 中强制清理 {@link AiToolContext} 与 {@link UserContext} 两个 {@link ThreadLocal}。</li>
+     * </ol>
+     *
+     * @param request     对话请求体
+     * @param currentUser Servlet 线程捕获的当前登录用户（匿名时为 {@code null}）
+     * @param visitorId   请求头 {@code X-Visitor-Id} 透传的匿名访客标识（可选）
+     * @return 异步事件流发射器
+     */
+    public SseEmitter chatStream(AiChatRequest request, User currentUser, String visitorId) {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+        // 并发防重复关闭哨兵：onCompletion / onTimeout / onError / 异步工作线程共享此状态
         AtomicBoolean completed = new AtomicBoolean(false);
         emitter.onCompletion(() -> completed.set(true));
-        emitter.onTimeout(() -> {
-            completed.set(true);
-            try {
-                emitter.complete();
-            } catch (Exception ignored) {
-                // ignore
-            }
-        });
+        emitter.onTimeout(() -> completeEmitter(emitter, completed));
         emitter.onError(err -> completed.set(true));
 
         sseExecutor.execute(() -> {
+            // 跨线程恢复用户登录上下文，确保异步线程内的 @Tool 与推荐引擎读取到正确的 UserContext
             if (currentUser != null) {
                 UserContext.set(currentUser);
             } else {
                 UserContext.clear();
             }
-            AiToolContext.init(step -> sendSseEvent(emitter, completed, "status", Map.of("step", step)));
+            AiToolContext.init(step -> sendSseEvent(emitter, completed, "status", Map.of("step", step)), visitorId);
 
             EffectiveAiConfig config = null;
             try {
@@ -176,6 +240,7 @@ public class AiAssistantService {
                         ? handleSpringAiChat(sessionId, userMessage, config)
                         : handleLocalFallback(sessionId, userMessage, config);
 
+                // 伪流式平滑分片推送回复正文，最后下发包含卡片、追问与链接的完整 done 事件
                 streamReplyDeltas(emitter, completed, response.getReply());
                 sendSseEvent(emitter, completed, "done", response);
                 completeEmitter(emitter, completed);
@@ -185,6 +250,7 @@ public class AiAssistantService {
                 sendSseEvent(emitter, completed, "error", Map.of("message", safeMsg));
                 completeEmitter(emitter, completed);
             } finally {
+                // 双 ThreadLocal 彻底清理，杜绝守护线程池复用造成登录态或访客态泄漏
                 AiToolContext.clear();
                 UserContext.clear();
             }
@@ -194,14 +260,20 @@ public class AiAssistantService {
     }
 
     /**
-     * 清空指定会话的滑窗记忆
+     * 清空指定会话的滑窗历史记忆。
+     *
+     * @param sessionId 会话唯一标识
      */
     public void clearSession(String sessionId) {
         aiSessionMemory.clear(sessionId);
     }
 
     /**
-     * 两步确认生单：复用 OrderService 真实校验、服务端算价并落库，返回 order_receipt 卡片
+     * 两步确认生单：复用 {@link OrderService#createOrder} 执行真实校验、服务端算价并落库，返回带稳定 ID 的 {@code order_receipt} 卡片。
+     *
+     * @param request 订单创建请求体
+     * @param userId  当前已鉴权登录用户 ID
+     * @return 生单回执响应体
      */
     public AiActionConfirmResponse confirmOrder(OrderCreateRequest request, Long userId) {
         Order order = orderService.createOrder(request, userId);
@@ -228,6 +300,7 @@ public class AiAssistantService {
         payload.put("createTime", order.getCreateTime() != null ? order.getCreateTime().toString() : null);
 
         AiCard card = AiCard.builder()
+                .id(AiTravelTools.buildStableCardId("order-receipt", order.getOrderNo() != null ? order.getOrderNo() : order.getId()))
                 .type("order_receipt")
                 .title("订单创建成功回执")
                 .payload(payload)
@@ -243,7 +316,12 @@ public class AiAssistantService {
     }
 
     /**
-     * 两步确认提交咨询：复用 InquiryService 真实校验与来源前缀规范化并落库，返回 inquiry_receipt 卡片
+     * 两步确认提交咨询：复用 {@link InquiryService#submitInquiry} 执行真实校验与来源追踪前缀规范化并落库，
+     * 返回带稳定 ID 的 {@code inquiry_receipt} 卡片。
+     *
+     * @param request 咨询提交请求体
+     * @param userId  当前已鉴权登录用户 ID
+     * @return 咨询回执响应体
      */
     public AiActionConfirmResponse confirmInquiry(InquiryCreateRequest request, Long userId) {
         InquiryCreateResponse saved = inquiryService.submitInquiry(request, userId);
@@ -265,6 +343,7 @@ public class AiAssistantService {
         payload.put("createdAt", saved.getCreatedAt() != null ? saved.getCreatedAt().toString() : null);
 
         AiCard card = AiCard.builder()
+                .id(AiTravelTools.buildStableCardId("inquiry-receipt", saved.getInquiryNo() != null ? saved.getInquiryNo() : saved.getId()))
                 .type("inquiry_receipt")
                 .title("咨询提交成功回执")
                 .payload(payload)
@@ -280,7 +359,7 @@ public class AiAssistantService {
     }
 
     /**
-     * 真实 Spring AI ChatClient + 8 大 @Tool Function Calling
+     * 执行真实 Spring AI {@link ChatClient} 对话与 10 大 {@code @Tool} Function Calling。
      */
     private AiChatResponse handleSpringAiChat(String sessionId, String userMessage, EffectiveAiConfig config) {
         List<Message> history = aiSessionMemory.getSpringAiMessages(sessionId);
@@ -312,8 +391,8 @@ public class AiAssistantService {
                     .pageLink(AiToolContext.getPageLink())
                     .build();
         } catch (Exception ex) {
-            log.warn("Spring AI call failed (provider={}, model={}): {}", config.getProvider(), config.getModel(), ex.getMessage());
             String safeErr = sanitizeError(ex.getMessage(), config.getApiKey());
+            log.warn("Spring AI call failed (provider={}, model={}): {}", config.getProvider(), config.getModel(), safeErr);
             String reply = "外部大模型调用暂时失败（" + safeErr + "）。请检查右上角模型配置中的 API Key、Base URL 与网络连通性，或清空 API Key 切换回本地数据引擎。";
             List<AiCard> cards = AiToolContext.getCards();
             return AiChatResponse.builder()
@@ -330,7 +409,7 @@ public class AiAssistantService {
     }
 
     /**
-     * 无外部 API Key 时的本地数据库智能引擎（mode = "local-fallback"）
+     * 无外部 API Key 时的本地数据库与混合推荐智能引擎（{@code mode = "local-fallback"}）。
      */
     private AiChatResponse handleLocalFallback(String sessionId, String userMessage, EffectiveAiConfig config) {
         String replyBody = routeLocalFallback(userMessage);
@@ -352,6 +431,27 @@ public class AiAssistantService {
                 .build();
     }
 
+    /**
+     * 本地降级引擎意图路由表（按高确定性业务动作 -> 推荐与相似探索 -> 条件筛选 -> 个性化兜底严格排序）：
+     * <ol>
+     *   <li>个人订单与咨询记录查询；</li>
+     *   <li>行前装备/打包清单生成；</li>
+     *   <li>下单/预订草稿（两步生单第一步）；</li>
+     *   <li>明确咨询/联系顾问草稿（优先于行程规划，避免“定制行程，联系顾问”被误判）；</li>
+     *   <li>定制行程单规划；</li>
+     *   <li>泛“定制”意向回落咨询草稿；</li>
+     *   <li>相似/平替线路探索（优先于线路详情，避免“和线路1类似的平替”误入详情查询）；</li>
+     *   <li>具体线路详情与每日行程；</li>
+     *   <li>多线路横向对比（优先于推荐路由，确保对比诉求不被推荐截胡）；</li>
+     *   <li>明确询问全部目的地与标签列表；</li>
+     *   <li>开放式个性化推荐（提取目的地/预算/天数/主题调用 {@code recommendPersonalizedTours}）；</li>
+     *   <li>多条件精确搜索在售线路；</li>
+     *   <li>默认兜底：调用 {@code recommendPersonalizedTours(limit=4)} 保持体验一致。</li>
+     * </ol>
+     *
+     * @param msg 清洗后的用户自然语言输入
+     * @return 本地引擎生成的 Markdown 回复正文
+     */
     private String routeLocalFallback(String msg) {
         // 1. 个人订单与咨询记录
         if (containsAny(msg, "我的订单", "我的咨询", "我的记录", "查订单", "查咨询", "历史订单")) {
@@ -430,8 +530,14 @@ public class AiAssistantService {
                     null, null, date, people, budget, msg);
         }
 
-        // 7. 具体线路详情/行程
+        // 7. 相似/平替线路探索（优先于线路详情，确保“和线路1类似的平替”准确进入相似推荐）
         Long explicitTourId = extractTourId(msg);
+        if (containsAny(msg, "类似", "差不多", "同类型", "替代", "平替")) {
+            String targetRef = extractSimilarReference(msg);
+            return aiTravelTools.exploreSimilarTours(explicitTourId, targetRef, 3);
+        }
+
+        // 8. 具体线路详情/行程
         if (explicitTourId != null || containsAny(msg, "行程安排", "每日行程", "线路详情", "费用包含")) {
             Long targetId = explicitTourId;
             if (targetId == null) {
@@ -445,9 +551,10 @@ public class AiAssistantService {
             }
         }
 
-        // 8. 多线路对比
+        // 9. 多线路对比（优先于推荐路由，命中对比意图或同时提及两个及以上目的地）
         List<String> mentionedDests = matchMentionedDestinations(msg);
-        if (containsAny(msg, "对比", "比较", "哪个好", "选哪个", "PK", "pk") || mentionedDests.size() >= 2) {
+        boolean hasCompareIntent = containsAny(msg, "对比", "比较", "哪个好", "选哪个", "PK", "pk") || mentionedDests.size() >= 2;
+        if (hasCompareIntent) {
             AiToolContext.notifyStatus("正在检索并对比在售线路...");
             List<Tour> candidates = new ArrayList<>();
             if (mentionedDests.size() >= 2) {
@@ -477,8 +584,8 @@ public class AiAssistantService {
             return "已为您整理 **" + candidates.size() + " 条真实在售线路**的横向对比（价格、时长、评分、亮点），请查看下方对比卡片。";
         }
 
-        // 9. 询问有哪些目的地/去哪玩/推荐地方
-        if (containsAny(msg, "有哪些目的地", "有哪些地方", "去哪玩", "去哪里玩", "推荐地方", "目的地列表", "都有哪")) {
+        // 10. 显式查询全部目的地与标签列表
+        if (containsAny(msg, "有哪些目的地", "有哪些地方", "目的地列表", "都有哪")) {
             String summary = aiTravelTools.listDestinationsAndTags();
             List<Tour> hot = tourService.getHotTours(4);
             if (hot != null && !hot.isEmpty()) {
@@ -487,7 +594,18 @@ public class AiAssistantService {
             return summary;
         }
 
-        // 10. 通用按目的地/预算/天数/关键词搜索线路
+        // 11. 个性化/开放式推荐路由（提取目的地、预算、天数与主题参数调用混合推荐引擎）
+        if (containsAny(msg, "推荐", "猜我喜欢", "适合我", "去哪玩", "去哪里玩", "合我口味")) {
+            String destName = mentionedDests.isEmpty() ? extractDestinationName(msg) : mentionedDests.get(0);
+            BigDecimal maxPrice = extractMaxPrice(msg);
+            Integer days = extractCount(DAYS_PATTERN, msg);
+            Integer minDays = days != null ? Math.max(1, days - 1) : null;
+            Integer maxDays = days != null ? days + 1 : null;
+            String theme = extractRecommendationTheme(msg);
+            return aiTravelTools.recommendPersonalizedTours(destName, maxPrice, minDays, maxDays, theme, 4);
+        }
+
+        // 12. 通用按目的地/预算/天数/关键词条件搜索线路
         String destName = mentionedDests.isEmpty() ? null : mentionedDests.get(0);
         BigDecimal maxPrice = extractMaxPrice(msg);
         Integer days = extractCount(DAYS_PATTERN, msg);
@@ -495,28 +613,46 @@ public class AiAssistantService {
         Integer maxDays = days != null ? days + 1 : null;
         String keyword = (destName == null && maxPrice == null && days == null) ? extractSearchKeyword(msg) : null;
 
-        AiToolContext.notifyStatus("正在检索在售线路...");
-        List<Tour> matchedTours = aiTravelTools.queryMatchingTours(keyword, destName, maxPrice, minDays, maxDays);
-        if (!matchedTours.isEmpty()) {
-            AiToolContext.addStep("按条件检索在售线路（命中 " + matchedTours.size() + " 条）");
-            aiTravelTools.addTourListCard(matchedTours, destName != null ? (destName + "精选在售线路") : "为您匹配的在售旅游线路");
-            aiTravelTools.recordTourSearchPageLink(keyword, destName, maxPrice, minDays, maxDays);
-            return "为您找到 **" + matchedTours.size() + " 条真实在售旅游线路**，您可以点击卡片查看详情、对比或直接生成下单草稿。";
+        if (destName != null || maxPrice != null || days != null || keyword != null) {
+            AiToolContext.notifyStatus("正在检索在售线路...");
+            List<Tour> matchedTours = aiTravelTools.queryMatchingTours(keyword, destName, maxPrice, minDays, maxDays);
+            if (!matchedTours.isEmpty()) {
+                AiToolContext.addStep("按条件检索在售线路（命中 " + matchedTours.size() + " 条）");
+                aiTravelTools.addTourListCard(matchedTours, destName != null ? (destName + "精选在售线路") : "为您匹配的在售旅游线路");
+                aiTravelTools.recordTourSearchPageLink(keyword, destName, maxPrice, minDays, maxDays);
+                return "为您找到 **" + matchedTours.size() + " 条真实在售旅游线路**，您可以点击卡片查看详情、对比或直接生成下单草稿。";
+            }
         }
 
-        // 11. 兜底推荐热门线路 + 目的地概况
-        aiTravelTools.listDestinationsAndTags();
-        List<Tour> hot = tourService.getHotTours(4);
-        if (hot != null && !hot.isEmpty()) {
-            aiTravelTools.addTourListCard(hot, "GoBeyond 热门精选线路");
+        // 13. 默认兜底：统一调用混合推荐引擎（limit=4），保证无 API Key 模式下与真实推荐链路一致
+        String fallbackRec = aiTravelTools.recommendPersonalizedTours(null, null, null, null, null, 4);
+        if (!AiToolContext.getCards().isEmpty()) {
+            return fallbackRec;
         }
-        return "您好！我是 **GoBeyond 智能旅行助理**。暂未精准匹配到您的条件，已为您展示当前全部在售目的地与热门精选线路。您可以告诉我目的地、预算（如 5000 以内）或出行天数，也可以让我帮您生成**定制行程单**或**行前装备清单**。";
+        aiTravelTools.listDestinationsAndTags();
+        return "您好！我是 **GoBeyond 智能旅行助理**。您可以告诉我意向目的地、预算（如 5000 以内）或出行天数，也可以让我按您的偏好挑选线路、生成**定制行程单**或**行前装备清单**。";
     }
 
     /**
-     * 零耗时规则生成 2-3 条精准自然的下一步快捷追问
+     * 零耗时规则生成 3 条精准、克制的下一步快捷追问。
+     *
+     * <p>推荐场景下结合 {@link AiToolContext#getRecommendationMeta()} 与当前 {@code tour_list} 卡片真实结果，
+     * 动态生成对比前两条、按预算/天数再筛、找某条线路类似平替，以及面向未登录或未设偏好用户的温和引导，
+     * 严禁出现营销腔或 AI 味措辞。</p>
+     *
+     * @param cards       本轮产出的结构化卡片集合
+     * @param userMessage 本轮用户输入消息
+     * @return 固定 3 条可直接点击发送的快捷追问列表
      */
     private List<String> buildFollowUps(List<AiCard> cards, String userMessage) {
+        AiToolContext.RecommendationMeta recMeta = AiToolContext.getRecommendationMeta();
+        if (recMeta != null) {
+            AiCard tourListCard = findFirstCardByType(cards, "tour_list");
+            if (tourListCard != null && tourListCard.getItems() != null && !tourListCard.getItems().isEmpty()) {
+                return buildRecommendationFollowUps(tourListCard.getItems(), recMeta);
+            }
+        }
+
         if (cards != null && !cards.isEmpty()) {
             for (AiCard card : cards) {
                 if (card == null || card.getType() == null) {
@@ -560,14 +696,14 @@ public class AiAssistantService {
                     }
                     case "my_records" -> {
                         return List.of(
-                                "推荐近期热门精选线路",
+                                "推荐近期适合我的线路",
                                 "帮我规划一份 5 天定制行程单",
                                 "帮我生成行前装备清单"
                         );
                     }
                     case "auth_required" -> {
                         return List.of(
-                                "推荐热门在售精选线路",
+                                "先按当季帮我推荐几条线路",
                                 "帮我规划一份川西 5 日行程",
                                 "去三亚需要带哪些装备清单"
                         );
@@ -579,12 +715,130 @@ public class AiAssistantService {
             }
         }
         return List.of(
-                "有哪些热门目的地可以推荐？",
+                "最近去哪玩比较合适，帮我推荐几条线路",
                 "帮我规划一份 5 天定制行程单",
                 "去川西需要带哪些装备清单"
         );
     }
 
+    /**
+     * 推荐场景专用动态追问生成器：严格基于真实返回线路与用户登录/偏好状态产出 3 条务实追问。
+     */
+    private List<String> buildRecommendationFollowUps(List<Map<String, Object>> items, AiToolContext.RecommendationMeta meta) {
+        LinkedHashSet<String> followUps = new LinkedHashSet<>();
+
+        String firstTitle = extractShortTourTitle(items.get(0));
+        Long firstId = extractTourIdFromCardItem(items.get(0));
+        int suggestedBudget = computeSuggestedBudgetCap(items, meta.maxPrice());
+
+        // 1. 优先提供「对比前两条线路」或「查看首条线路详情」
+        if (items.size() >= 2) {
+            followUps.add("对比前两条线路的价格和行程安排");
+        } else if (firstTitle != null) {
+            followUps.add("查看「" + firstTitle + "」的每日行程详情");
+        }
+
+        // 2. 提供「按预算/天数再筛」务实追问
+        if (meta.maxPrice() == null && suggestedBudget > 0) {
+            followUps.add("把预算控制在 " + suggestedBudget + " 元以内重新推荐");
+        } else {
+            followUps.add("看看 4 天以内的短途线路推荐");
+        }
+
+        // 3. 结合登录/偏好状态决定第 3 条：未登录或未设偏好给 1 条温和务实引导，否则给平替/行程动作
+        if (!meta.authenticated()) {
+            followUps.add("我偏爱轻松纯玩，先按这个条件重新推荐（登录后可自动记住偏好）");
+        } else if (!meta.hasExplicitPreferences()) {
+            followUps.add("我偏好纯玩休闲，按这个口味帮我重新推荐");
+        } else if ("personalized".equals(meta.scene()) && firstTitle != null) {
+            followUps.add("找和「" + firstTitle + "」风格类似的平替线路");
+        } else if (firstId != null) {
+            followUps.add("查看线路" + firstId + "的每日行程和费用说明");
+        }
+
+        // 兜底补齐至恰好 3 条
+        if (followUps.size() < 3 && firstTitle != null && !"similar".equals(meta.scene())) {
+            followUps.add("找和「" + firstTitle + "」风格类似的平替线路");
+        }
+        if (followUps.size() < 3 && firstTitle != null) {
+            followUps.add("帮我预订「" + firstTitle + "」");
+        }
+        if (followUps.size() < 3) {
+            followUps.add("帮我生成一份 5 天定制行程单");
+        }
+
+        return followUps.stream().limit(3).toList();
+    }
+
+    private AiCard findFirstCardByType(List<AiCard> cards, String type) {
+        if (cards == null) {
+            return null;
+        }
+        for (AiCard card : cards) {
+            if (card != null && type.equals(card.getType())) {
+                return card;
+            }
+        }
+        return null;
+    }
+
+    private String extractShortTourTitle(Map<String, Object> item) {
+        if (item == null || item.get("title") == null) {
+            return null;
+        }
+        String title = String.valueOf(item.get("title")).trim();
+        if (title.isEmpty()) {
+            return null;
+        }
+        return title.length() <= 14 ? title : title.substring(0, 14);
+    }
+
+    private Long extractTourIdFromCardItem(Map<String, Object> item) {
+        if (item == null || item.get("id") == null) {
+            return null;
+        }
+        Object raw = item.get("id");
+        if (raw instanceof Number num) {
+            return num.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(raw));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 基于本轮返回线路的真实售价推算一个务实的收紧预算档位（取 500 元整数倍）。
+     */
+    private int computeSuggestedBudgetCap(List<Map<String, Object>> items, BigDecimal currentMaxPrice) {
+        if (currentMaxPrice != null) {
+            return 0;
+        }
+        double maxFound = 0.0;
+        for (Map<String, Object> item : items) {
+            Object priceObj = item.get("price");
+            if (priceObj instanceof Number num) {
+                maxFound = Math.max(maxFound, num.doubleValue());
+            } else if (priceObj != null) {
+                try {
+                    maxFound = Math.max(maxFound, Double.parseDouble(String.valueOf(priceObj)));
+                } catch (NumberFormatException ignored) {
+                    // ignore
+                }
+            }
+        }
+        if (maxFound <= 1500.0) {
+            return 0;
+        }
+        // 按最高价下调约 15%~20% 并向下取整到 500 元档位，生成自然可执行的预算筛选建议
+        int target = ((int) Math.floor((maxFound * 0.85) / 500.0)) * 500;
+        return Math.max(1500, target);
+    }
+
+    /**
+     * SSE 伪流式分片输出回复正文：按标点自然断句，每片间隔 8ms 模拟平滑打字机效果，检测到连接中断立即早停。
+     */
     private void streamReplyDeltas(SseEmitter emitter, AtomicBoolean completed, String reply) {
         if (reply == null || reply.isEmpty() || completed.get()) {
             return;
@@ -606,6 +860,9 @@ public class AiAssistantService {
         }
     }
 
+    /**
+     * 将回复正文按目标字符数切分为伪流式片段，优先在中英文标点、空格或换行处自然断开以减少半句抖动。
+     */
     private List<String> splitReplyIntoChunks(String text, int targetSize) {
         List<String> chunks = new ArrayList<>();
         int len = text.length();
@@ -627,6 +884,9 @@ public class AiAssistantService {
         return chunks;
     }
 
+    /**
+     * 线程安全发送单个 SSE 事件；若客户端已断开导致写入异常，立即置位 {@code completed} 阻止后续冗余推送。
+     */
     private void sendSseEvent(SseEmitter emitter, AtomicBoolean completed, String eventName, Object payload) {
         if (completed.get()) {
             return;
@@ -641,6 +901,9 @@ public class AiAssistantService {
         }
     }
 
+    /**
+     * 基于 {@link AtomicBoolean#compareAndSet(boolean, boolean)} 执行幂等关闭，防止超时回调与工作线程并发重复 complete。
+     */
     private void completeEmitter(SseEmitter emitter, AtomicBoolean completed) {
         if (completed.compareAndSet(false, true)) {
             try {
@@ -649,6 +912,25 @@ public class AiAssistantService {
                 // ignore
             }
         }
+    }
+
+    /**
+     * 为相似线路探索提取基准引用（优先匹配消息中提及的真实线路标题，其次匹配目的地名或关键词）。
+     */
+    private String extractSimilarReference(String msg) {
+        List<Tour> activeTours = tourService.getAllActive();
+        if (activeTours != null) {
+            for (Tour t : activeTours) {
+                if (t != null && t.getTitle() != null && !t.getTitle().isBlank() && msg.contains(t.getTitle())) {
+                    return t.getTitle();
+                }
+            }
+        }
+        String destName = extractDestinationName(msg);
+        if (destName != null) {
+            return destName;
+        }
+        return extractRecommendationTheme(msg);
     }
 
     private String extractDestinationName(String msg) {
@@ -681,6 +963,23 @@ public class AiAssistantService {
             }
         }
         return null;
+    }
+
+    /**
+     * 提取用户自然语言中的多主题/玩法标签（最多拼接 2 个），透传至推荐引擎的会话级偏好过滤。
+     */
+    private String extractRecommendationTheme(String msg) {
+        String[] themes = {"纯玩团", "纯玩", "亲子游", "亲子", "轻徒步", "徒步", "摄影", "蜜月", "海岛", "海滩", "雪山", "高原", "古镇", "古城", "湖泊", "休闲", "美食", "人文", "避暑", "赏秋", "自驾", "深度"};
+        List<String> matched = new ArrayList<>();
+        for (String theme : themes) {
+            if (msg.contains(theme) && matched.stream().noneMatch(existing -> existing.contains(theme) || theme.contains(existing))) {
+                matched.add(theme);
+                if (matched.size() >= 2) {
+                    break;
+                }
+            }
+        }
+        return matched.isEmpty() ? null : String.join("、", matched);
     }
 
     private List<String> matchMentionedDestinations(String msg) {
@@ -766,6 +1065,9 @@ public class AiAssistantService {
     }
 
     private String extractSearchKeyword(String msg) {
+        if (containsAny(msg, "你好", "您好", "哈喽", "嗨", "在吗", "谢谢", "感谢", "随便")) {
+            return null;
+        }
         String[] themeKeywords = {"亲子", "徒步", "摄影", "蜜月", "纯玩", "自由行", "跟团", "海滩", "海岛", "雪山", "古镇", "古城", "湖泊", "深度", "川西", "三亚", "九寨沟", "张家界", "桂林", "丽江", "西藏"};
         for (String kw : themeKeywords) {
             if (msg.contains(kw)) {
@@ -784,6 +1086,9 @@ public class AiAssistantService {
         return false;
     }
 
+    /**
+     * 脱敏异常信息中的明文 API Key 并截断长度，防止敏感密钥通过同步或 SSE error 事件外泄。
+     */
     private String sanitizeError(String raw, String apiKey) {
         if (raw == null || raw.isBlank()) {
             return "请检查模型配置或网络状态";

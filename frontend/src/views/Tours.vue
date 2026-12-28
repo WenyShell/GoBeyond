@@ -41,6 +41,7 @@
             <div class="filter-select-wrap">
               <select v-model="filters.sort" aria-label="排序方式" @change="onFilterChange">
                 <option value="default">综合推荐</option>
+                <option value="match">合你口味</option>
                 <option value="price_asc">价格从低到高</option>
                 <option value="price_desc">价格从高到低</option>
                 <option value="rating">评分最高</option>
@@ -53,6 +54,10 @@
 
           <!-- 价格区间 & 主题标签 -->
           <div class="filter-secondary-row">
+            <div class="filter-group match-actions">
+              <button type="button" class="travel-text-action" :aria-pressed="filters.sort === 'match'" @click="sortByPreferences">按偏好排序</button>
+              <button type="button" class="travel-text-action" @click="openTravelPreferences">调整偏好</button>
+            </div>
             <div class="filter-group">
               <span class="group-label">价格区间</span>
               <div class="price-inputs">
@@ -177,6 +182,7 @@
             <div class="card-media">
               <img :src="tour.image" :alt="tour.title" @error="handleImageError" />
               <span class="media-badge duration-badge">{{ tour.duration }}</span>
+              <CompareToggle class="card-compare" :tour="tour" scene="tours" variant="icon" />
               <button
                 type="button"
                 :class="['fav-card-btn', { active: isTourFav(tour.id) }]"
@@ -192,6 +198,7 @@
             </div>
 
             <div class="card-body">
+              <RecommendationReason :value="tour.recommendReason" :tone="tour.reasonTone" />
               <h3 class="card-title">{{ tour.title }}</h3>
               <p class="card-desc">{{ tour.description }}</p>
 
@@ -246,6 +253,7 @@
 </template>
 
 <script setup>
+/** 显示可筛选、分页的在售线路。无 Props 或 Emits，由当前路由同步筛选状态，订阅偏好和收藏变化。 */
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { destinationApi, tagApi, tourApi } from '@/api'
@@ -255,6 +263,9 @@ import { Message } from '@/utils/message'
 import { handleImageError } from '@/utils/media'
 import { extractListAndTotal, formatGroupSize, normalizeDestination, normalizeTour } from '@/utils/normalize'
 import { isFavorite, toggleFavorite } from '@/utils/favorites'
+import CompareToggle from '@/components/CompareToggle.vue'
+import RecommendationReason from '@/components/RecommendationReason.vue'
+import { openTravelPreferences, preferenceParams, preferencesChanged } from '@/utils/preferences'
 
 const route = useRoute()
 const router = useRouter()
@@ -376,7 +387,11 @@ const fetchFilterMeta = async () => {
   }
 }
 
+let listRequest
 const fetchTours = async () => {
+  listRequest?.abort()
+  const controller = new AbortController()
+  listRequest = controller
   loading.value = true
   errorMessage.value = ''
   try {
@@ -396,17 +411,33 @@ const fetchTours = async () => {
     if (filters.maxDays !== '' && Number(filters.maxDays) > 0) params.maxDays = Number(filters.maxDays)
     if (filters.sort && filters.sort !== 'default') params.sort = filters.sort
 
-    const data = await tourApi.getTours(params, { silent: true })
+    const config = { silent: true, signal: controller.signal }
+    let data
+    if (params.sort === 'match') {
+      try {
+        data = await tourApi.getTours({ ...preferenceParams(), ...params }, config)
+      } catch (error) {
+        // 旧部署可能拒绝新排序。保留页码、关键词和既有筛选条件。
+        const status = Number(error.response?.status ?? error.code)
+        if (controller.signal.aborted || ![400, 404, 422, 501].includes(status)) throw error
+        const { sort, ...existingFilters } = params
+        data = await tourApi.getTours(existingFilters, config)
+      }
+    } else {
+      data = await tourApi.getTours(params, config)
+    }
+    if (controller.signal.aborted) return
     const { list, total: serverTotal } = extractListAndTotal(data)
     toursList.value = list.map(normalizeTour)
     total.value = serverTotal
   } catch (error) {
+    if (controller.signal.aborted) return
     console.error('获取旅游线路失败:', error)
     errorMessage.value = error?.message || '网络连接异常，请点击重试'
     toursList.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (!controller.signal.aborted) loading.value = false
   }
 }
 
@@ -418,6 +449,17 @@ const applySearch = () => {
 const onFilterChange = () => {
   currentPage.value = 1
   pushFiltersToUrl()
+}
+
+const sortByPreferences = () => {
+  if (filters.sort === 'match') return
+  filters.sort = 'match'
+  onFilterChange()
+}
+
+const reloadTourPreferences = () => {
+  if (filters.sort === 'match' && currentPage.value > 1) onFilterChange()
+  else void fetchTours()
 }
 
 const onDaysPresetChange = () => {
@@ -507,11 +549,14 @@ watch(
 
 onMounted(() => {
   fetchFilterMeta()
+  window.addEventListener(preferencesChanged, reloadTourPreferences)
   window.addEventListener('favorites-changed', syncFavs)
   window.addEventListener('auth-changed', syncFavs)
 })
 
 onUnmounted(() => {
+  listRequest?.abort()
+  window.removeEventListener(preferencesChanged, reloadTourPreferences)
   window.removeEventListener('favorites-changed', syncFavs)
   window.removeEventListener('auth-changed', syncFavs)
 })
@@ -823,8 +868,8 @@ onUnmounted(() => {
   position: absolute;
   top: 12px;
   right: 12px;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(15, 23, 42, 0.48);
@@ -836,6 +881,10 @@ onUnmounted(() => {
   z-index: 2;
   transition: transform 0.2s, background-color 0.2s;
 }
+
+.card-compare { position: absolute; top: 12px; right: 52px; z-index: 2; }
+.match-actions { gap: 14px; }
+.match-actions [aria-pressed="true"] { font-weight: 600; }
 
 .fav-card-btn:hover {
   transform: scale(1.08);

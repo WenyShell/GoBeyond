@@ -6,11 +6,14 @@ import com.yviang.gobeyond.dto.TourQueryRequest;
 import com.yviang.gobeyond.entity.Itinerary;
 import com.yviang.gobeyond.entity.Tour;
 import com.yviang.gobeyond.exception.NotFoundException;
+import com.yviang.gobeyond.interceptor.UserContext;
 import com.yviang.gobeyond.service.TourService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -25,7 +28,7 @@ public class TourController {
     private final TourService tourService;
 
     /**
-     * 获取产品列表（支持关键词、目的地、标签、价格区间、天数区间、排序与分页）
+     * 获取产品列表（支持关键词、目的地、标签、价格区间、天数区间、个性化匹配排序 {@code sort=match} 与分页）
      */
     @GetMapping
     public Result<PageResult<Tour>> list(
@@ -39,7 +42,12 @@ public class TourController {
             @RequestParam(required = false) Integer maxDays,
             @RequestParam(required = false, defaultValue = "default") String sort,
             @RequestParam(required = false, defaultValue = "1") Integer page,
-            @RequestParam(required = false, defaultValue = "12") Integer size
+            @RequestParam(required = false, defaultValue = "12") Integer size,
+            @RequestParam(required = false) String tags,
+            @RequestParam(required = false) String budgetLevel,
+            @RequestParam(required = false) String daysRange,
+            @RequestParam(required = false) String travelStyles,
+            @RequestHeader(value = "X-Visitor-Id", required = false) String visitorId
     ) {
         TourQueryRequest query = new TourQueryRequest();
         String effectiveKeyword = (q != null && !q.trim().isEmpty()) ? q : keyword;
@@ -53,6 +61,12 @@ public class TourController {
         query.setSort(sort);
         query.setPage(page);
         query.setSize(size);
+        query.setTags(parseCsv(tags));
+        query.setBudgetLevel(budgetLevel);
+        query.setDaysRange(daysRange);
+        query.setTravelStyles(parseCsv(travelStyles));
+        query.setUserId(UserContext.getCurrentUserId());
+        query.setVisitorId(visitorId);
         return Result.success(tourService.queryTours(query));
     }
 
@@ -93,11 +107,14 @@ public class TourController {
     }
 
     /**
-     * 获取推荐产品
+     * 获取推荐产品（接入混合推荐引擎，按登录态或 {@code X-Visitor-Id} 个性化排序并附带推荐理由）
      */
     @GetMapping("/recommended")
-    public Result<List<Tour>> recommended(@RequestParam(defaultValue = "4") int limit) {
-        return Result.success(tourService.getRecommendedTours(limit));
+    public Result<List<Tour>> recommended(
+            @RequestParam(defaultValue = "4") int limit,
+            @RequestHeader(value = "X-Visitor-Id", required = false) String visitorId
+    ) {
+        return Result.success(tourService.getRecommendedTours(limit, UserContext.getCurrentUserId(), visitorId));
     }
 
     /**
@@ -114,5 +131,19 @@ public class TourController {
     @GetMapping({"/{id}/itinerary", "/{id}/itineraries"})
     public Result<List<Itinerary>> getTourItinerary(@PathVariable Long id) {
         return Result.success(tourService.getTourItinerary(id));
+    }
+
+    private List<String> parseCsv(String csv) {
+        if (csv == null || csv.isBlank()) {
+            return Collections.emptyList();
+        }
+        List<String> items = new ArrayList<>();
+        for (String part : csv.split(",")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                items.add(trimmed);
+            }
+        }
+        return items;
     }
 }

@@ -8,10 +8,23 @@ export const inquiryTypes = {
   other: '其他'
 }
 
+/**
+ * 计算旧接口兼容的正文长度上限。
+ * @param {string} [source] 详情来源。
+ * @param {string|number} [sourceId] 详情 ID。
+ * @returns {number} 无来源时保留 2000 字符，带来源时预留前缀空间。
+ */
 export function inquiryContentLimit(source, sourceId) {
   return source ? 2000 - `[source=${source} id=${sourceId}]\n`.length : 2000
 }
 
+/**
+ * 校验表单并整理提交字段，保留日期原样。
+ * @param {object} form 当前咨询表单。
+ * @param {string} [source] 详情来源。
+ * @param {string|number} [sourceId] 详情 ID。
+ * @returns {object} 返回有效提交内容，字段无效时抛出中文错误。
+ */
 export function createInquiryPayload(form, source, sourceId) {
   if ((source || sourceId != null) && (
     !['tour_detail', 'destination_detail'].includes(source) || !inquirySourceId(sourceId)
@@ -62,6 +75,11 @@ export function createInquiryPayload(form, source, sourceId) {
   }
 }
 
+/**
+ * 根据 HTTP 状态和业务结果判断咨询是否已保存。
+ * @param {object} response 未解包的 HTTP 响应。
+ * @returns {object} 无法确认持久化时返回 pending，供表单保留草稿。
+ */
 export function getInquiryResult(response) {
   const status = response?.status
   const result = response?.data

@@ -66,4 +66,11 @@ public interface InquiryMapper {
      * 根据ID删除咨询
      */
     int deleteById(Long id);
+
+    /**
+     * 查询所有已绑定用户的咨询记录，供推荐引擎解析 {@code [source=tour_detail id=N]} 隐式意向。
+     *
+     * @return 用户咨询记录列表
+     */
+    List<Inquiry> selectUserInquiriesForRecommendation();
 }

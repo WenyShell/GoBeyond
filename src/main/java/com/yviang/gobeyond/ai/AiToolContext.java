@@ -2,6 +2,7 @@ package com.yviang.gobeyond.ai;
 
 import com.yviang.gobeyond.ai.dto.AiCard;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -10,7 +11,19 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * 单次 AI 对话的线程安全工具上下文（收集 @Tool 产出的结构化卡片、执行步骤、站内直达链接，并支持 SSE 实时状态回调）
+ * 单次 AI 对话的线程级工具上下文（基于 {@link ThreadLocal} 实现请求隔离）。
+ *
+ * <p><b>核心职责</b>：</p>
+ * <ul>
+ *   <li>收集 {@link AiTravelTools} 在一次对话轮次中产出的结构化卡片（{@link AiCard}）、执行步骤轨迹与站内直达链接；</li>
+ *   <li>透传匿名访客标识 {@code visitorId}（来自请求头 {@code X-Visitor-Id}），供推荐工具识别访客会话画像；</li>
+ *   <li>支持挂载 SSE 实时状态监听器，在工具执行期间实时向前端推送进度提示并自动去重；</li>
+ *   <li>缓存本轮推荐工具的轻量元信息（{@link RecommendationMeta}），供 {@link AiAssistantService} 零额外开销生成动态追问。</li>
+ * </ul>
+ *
+ * <p><b>线程安全与 ThreadLocal 生命周期约束</b>：调用方必须在对话开始前显式调用 {@link #init()} /
+ * {@link #init(Consumer, String)}，并严格在 {@code try-finally} 块中调用 {@link #clear()} 执行
+ * {@code ThreadLocal.remove()}，防止线程池（Servlet 线程或 SSE 异步工作线程）复用导致的数据串扰与内存泄漏。</p>
  */
 public final class AiToolContext {
 
@@ -19,16 +32,58 @@ public final class AiToolContext {
     private AiToolContext() {
     }
 
+    /**
+     * 初始化当前线程的默认空上下文（无 SSE 监听器，无访客标识）。
+     */
     public static void init() {
-        init(null);
-    }
-
-    public static void init(Consumer<String> stepListener) {
-        HOLDER.set(new ContextState(stepListener));
+        init(null, null);
     }
 
     /**
-     * 仅向 SSE 状态监听器推送实时进度（不重复写入最终 toolSteps 列表）
+     * 初始化当前线程的工具上下文并挂载 SSE 状态监听器（无访客标识，向后兼容旧调用方）。
+     *
+     * @param stepListener 工具执行进度回调，可为 {@code null}
+     */
+    public static void init(Consumer<String> stepListener) {
+        init(stepListener, null);
+    }
+
+    /**
+     * 初始化当前线程的工具上下文，同时绑定 SSE 状态监听器与匿名访客标识。
+     *
+     * @param stepListener 工具执行进度回调，可为 {@code null}
+     * @param visitorId    请求头 {@code X-Visitor-Id} 透传的匿名访客标识，可为空
+     */
+    public static void init(Consumer<String> stepListener, String visitorId) {
+        HOLDER.set(new ContextState(stepListener, normalizeVisitorId(visitorId)));
+    }
+
+    /**
+     * 设置或覆盖当前线程上下文中的匿名访客标识。
+     *
+     * @param visitorId 访客标识，空白串会被归一化为 {@code null}
+     */
+    public static void setVisitorId(String visitorId) {
+        ContextState state = HOLDER.get();
+        if (state != null) {
+            state.visitorId = normalizeVisitorId(visitorId);
+        }
+    }
+
+    /**
+     * 获取当前线程绑定的匿名访客标识。
+     *
+     * @return 归一化后的访客标识；未初始化上下文或未携带时返回 {@code null}
+     */
+    public static String getVisitorId() {
+        ContextState state = HOLDER.get();
+        return state != null ? state.visitorId : null;
+    }
+
+    /**
+     * 仅向 SSE 状态监听器推送实时进度（不写入最终 {@code toolSteps} 轨迹列表），常用于工具执行前的耗时提示。
+     *
+     * @param status 面向用户的进度提示文案，空白串会被忽略
      */
     public static void notifyStatus(String status) {
         if (status == null || status.isBlank()) {
@@ -40,6 +95,11 @@ public final class AiToolContext {
         }
     }
 
+    /**
+     * 追加一条工具执行轨迹步骤，并同步触发 SSE 实时状态回调。
+     *
+     * @param step 步骤摘要文案，空白串会被忽略
+     */
     public static void addStep(String step) {
         if (step == null || step.isBlank()) {
             return;
@@ -51,6 +111,11 @@ public final class AiToolContext {
         }
     }
 
+    /**
+     * 追加一张本轮对话产出的结构化交互卡片。
+     *
+     * @param card 交互卡片对象，为 {@code null} 时忽略
+     */
     public static void addCard(AiCard card) {
         if (card == null) {
             return;
@@ -61,6 +126,13 @@ public final class AiToolContext {
         }
     }
 
+    /**
+     * 设置本轮对话关联的站内直达链接（若已有链接则覆盖为更具体的目标页）。
+     *
+     * @param label 按钮展示文案
+     * @param path  站内路由路径（需在前端白名单内，如 {@code /tours}、{@code /tour/1}、{@code /destination/1}）
+     * @param query 可选查询参数映射，将进行防御性拷贝
+     */
     public static void setPageLink(String label, String path, Map<String, Object> query) {
         if (label == null || label.isBlank() || path == null || path.isBlank()) {
             return;
@@ -75,6 +147,13 @@ public final class AiToolContext {
         }
     }
 
+    /**
+     * 仅在当前上下文尚未设置站内直达链接时写入默认链接，避免低优先级通用链接覆盖具体详情页或筛选页链接。
+     *
+     * @param label 按钮展示文案
+     * @param path  站内路由路径
+     * @param query 可选查询参数映射
+     */
     public static void setPageLinkIfAbsent(String label, String path, Map<String, Object> query) {
         ContextState state = HOLDER.get();
         if (state != null && state.pageLink == null) {
@@ -82,34 +161,110 @@ public final class AiToolContext {
         }
     }
 
+    /**
+     * 获取本轮对话最终生效的站内直达链接快照。
+     *
+     * @return 链接对象副本；若未设置则返回 {@code null}
+     */
     public static Map<String, Object> getPageLink() {
         ContextState state = HOLDER.get();
         return (state != null && state.pageLink != null) ? new LinkedHashMap<>(state.pageLink) : null;
     }
 
+    /**
+     * 记录本轮推荐工具的上下文元信息（策略、是否个性化、用户登录与偏好配置状态等），供动态追问生成器使用。
+     *
+     * @param meta 推荐上下文元信息，可为 {@code null}
+     */
+    public static void setRecommendationMeta(RecommendationMeta meta) {
+        ContextState state = HOLDER.get();
+        if (state != null) {
+            state.recommendationMeta = meta;
+        }
+    }
+
+    /**
+     * 读取本轮推荐工具记录的上下文元信息。
+     *
+     * @return 推荐元信息；若本轮未调用推荐工具或上下文未初始化则返回 {@code null}
+     */
+    public static RecommendationMeta getRecommendationMeta() {
+        ContextState state = HOLDER.get();
+        return state != null ? state.recommendationMeta : null;
+    }
+
+    /**
+     * 获取本轮已收集的全部工具执行步骤副本。
+     *
+     * @return 步骤列表副本；上下文未初始化时返回空列表
+     */
     public static List<String> getSteps() {
         ContextState state = HOLDER.get();
         return state != null ? new ArrayList<>(state.toolSteps) : Collections.emptyList();
     }
 
+    /**
+     * 获取本轮已收集的全部结构化交互卡片副本。
+     *
+     * @return 卡片列表副本；上下文未初始化时返回空列表
+     */
     public static List<AiCard> getCards() {
         ContextState state = HOLDER.get();
         return state != null ? new ArrayList<>(state.cards) : Collections.emptyList();
     }
 
+    /**
+     * 清理当前线程的上下文状态，必须在请求或异步任务结束的 {@code finally} 块中调用以杜绝 ThreadLocal 泄漏。
+     */
     public static void clear() {
         HOLDER.remove();
+    }
+
+    private static String normalizeVisitorId(String visitorId) {
+        if (visitorId == null) {
+            return null;
+        }
+        String trimmed = visitorId.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * 单轮推荐工具执行元信息（不可变值对象），用于在不触发额外数据库查询的前提下辅助生成贴合真实状态的动态追问。
+     *
+     * @param scene                  推荐场景：{@code personalized} 或 {@code similar}
+     * @param strategy               推荐引擎返回的策略编码（如 {@code active_hybrid}、{@code cold_start}、{@code similar_tour}）
+     * @param personalized           是否已进入真实个性化推荐模式
+     * @param authenticated          当前对话用户是否已登录
+     * @param hasExplicitPreferences 当前用户是否已配置显式旅行偏好
+     * @param destinationName        本轮请求中指定的目的地名称（可选）
+     * @param baseTourTitle          相似推荐场景下的基准线路标题（可选）
+     * @param maxPrice               本轮请求中指定的最高预算（可选）
+     */
+    public record RecommendationMeta(
+            String scene,
+            String strategy,
+            boolean personalized,
+            boolean authenticated,
+            boolean hasExplicitPreferences,
+            String destinationName,
+            String baseTourTitle,
+            BigDecimal maxPrice
+    ) {
     }
 
     private static final class ContextState {
         private final List<String> toolSteps = new ArrayList<>();
         private final List<AiCard> cards = new ArrayList<>();
         private final Consumer<String> stepListener;
+        private String visitorId;
         private Map<String, Object> pageLink;
+        private RecommendationMeta recommendationMeta;
+        /** 记录最近一次已推送的 SSE 状态文本，避免紧邻的 notifyStatus/addStep 发送重复进度帧 */
         private String lastEmittedStatus;
 
-        private ContextState(Consumer<String> stepListener) {
+        private ContextState(Consumer<String> stepListener, String visitorId) {
             this.stepListener = stepListener;
+            this.visitorId = visitorId;
         }
 
         private void emitStatus(String status) {
@@ -120,7 +275,7 @@ public final class AiToolContext {
             try {
                 stepListener.accept(status);
             } catch (Exception ignored) {
-                // SSE 客户端断开时不影响工具继续执行
+                // SSE 客户端提前断开时静默忽略回调异常，不影响工具继续完成查询与记忆回写
             }
         }
     }

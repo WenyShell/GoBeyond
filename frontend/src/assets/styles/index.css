@@ -58,6 +58,16 @@
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --header-height: 70px;
+
+  /* 全站浮层 z-index 阶梯（低于 DatePicker 10010 / MessageBox 9999） */
+  --z-compare-bar: 950;
+  --z-back-top: 960;
+  --z-ai-launcher: 970;
+  --z-header: 1000;
+  --z-preferences-drawer: 2200;
+  --z-compare-drawer: 2400;
+  --z-ai-backdrop: 2800;
+  --z-ai-drawer: 2810;
 }
 
 * {
@@ -103,6 +113,37 @@ img {
   max-width: 100%;
   display: block;
 }
+
+/* 推荐和对比入口共用的文本按钮与偏好胶囊。 */
+.travel-text-action {
+  border: 0;
+  background: transparent;
+  color: var(--brand-primary);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.travel-chip {
+  border: 1px solid var(--border-base);
+  border-radius: var(--radius-pill);
+  background: var(--bg-page);
+  color: var(--text-regular);
+  font: inherit;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.travel-chip[aria-pressed="true"] {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary);
+  color: white;
+}
+
+.travel-chip:disabled { opacity: .5; cursor: default; }
+.travel-chip:focus-visible, .travel-text-action:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: 2px; }
 
 ::-webkit-scrollbar {
   width: 8px;

@@ -3,6 +3,12 @@ import { inquirySourceId } from '../router/inquiryReturn.js'
 const pages = new Set(['/', '/tours', '/destinations', '/about', '/contact', '/profile'])
 const blockedQueryKeys = new Set(['__proto__', 'constructor', 'prototype'])
 
+/**
+ * 将助理返回的路径和参数解析为白名单内的站内链接。
+ * @param {object} router 当前 Vue Router。
+ * @param {string|object} link 路径或带标签的链接对象。
+ * @returns {object|null} 路由无效时返回空值，忽略不支持的查询参数。
+ */
 export function resolveAiPageLink(router, link) {
   const value = typeof link === 'string' ? { path: link } : link
   if (typeof value?.path !== 'string') return null

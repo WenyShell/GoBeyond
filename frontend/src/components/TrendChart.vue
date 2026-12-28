@@ -254,6 +254,10 @@
 </template>
 
 <script setup>
+/**
+ * 绘制行程价格与人气等时间序列。Props 提供标题、横轴标签、主副指标及标注，
+ * 副指标可省略。无 Emits，悬停和触摸反馈只在图表内部更新。
+ */
 import { computed, ref } from 'vue'
 
 const props = defineProps({
@@ -303,6 +307,7 @@ const computeBounds = (arr) => {
 const primaryBounds = computed(() => computeBounds(props.primaryData))
 const secondaryBounds = computed(() => computeBounds(props.secondaryData))
 
+// 两条序列共用横轴，各自按指标范围映射纵坐标。
 const buildPoints = (data, bounds) => {
   const n = props.labels.length
   if (!n) return []
@@ -331,6 +336,7 @@ const buildSmoothPath = (pts) => {
     const p2 = pts[i + 1]
     const p3 = pts[Math.min(i + 2, pts.length - 1)]
     const cp1x = p1.x + (p2.x - p0.x) / 6
+    // 限制控制点高度，避免曲线超出绘图区。
     const cp1y = Math.max(PAD.top, Math.min(PAD.top + plotH, p1.y + (p2.y - p0.y) / 6))
     const cp2x = p2.x - (p3.x - p1.x) / 6
     const cp2y = Math.max(PAD.top, Math.min(PAD.top + plotH, p2.y - (p3.y - p1.y) / 6))

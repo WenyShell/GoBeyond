@@ -48,6 +48,18 @@ public interface TourService {
     List<Tour> getRecommendedTours(int limit);
 
     /**
+     * 基于用户画像或匿名访客会话获取混合推荐线路（附带 {@code recommendReason} 与 {@code matchTags}）。
+     *
+     * @param limit     返回条数上限
+     * @param userId    登录用户ID（匿名时为 {@code null}）
+     * @param visitorId 匿名访客标识（可选）
+     * @return 推荐线路列表
+     */
+    default List<Tour> getRecommendedTours(int limit, Long userId, String visitorId) {
+        return getRecommendedTours(limit);
+    }
+
+    /**
      * 获取精选产品
      */
     List<Tour> getFeaturedTours(int limit);

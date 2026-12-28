@@ -1,5 +1,6 @@
 package com.yviang.gobeyond.mapper;
 
+import com.yviang.gobeyond.entity.EntityTag;
 import com.yviang.gobeyond.entity.Tag;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -51,6 +52,22 @@ List<Tag> selectAllTags();
      * 根据产品ID查询标签
      */
     List<Tag> selectByTourId(@Param("tourId") Long tourId);
+
+    /**
+     * 批量按产品ID集合查询标签映射，消除列表/推荐特征加载场景下的 N+1 查询。
+     *
+     * @param tourIds 产品ID集合
+     * @return 带 {@code targetId} 的标签关联投影列表
+     */
+    List<EntityTag> selectByTourIds(@Param("tourIds") List<Long> tourIds);
+
+    /**
+     * 批量按目的地ID集合查询标签映射，消除推荐特征加载场景下的 N+1 查询。
+     *
+     * @param destinationIds 目的地ID集合
+     * @return 带 {@code targetId} 的标签关联投影列表
+     */
+    List<EntityTag> selectByDestinationIds(@Param("destinationIds") List<Long> destinationIds);
 
     /**
      * 插入标签

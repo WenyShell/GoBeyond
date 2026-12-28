@@ -7,6 +7,7 @@ import {
   inquiryLogin,
   resolveSafeReturn
 } from './inquiryReturn'
+import { readStored } from '../utils/travelStorage.js'
 
 const routes = [
   {
@@ -131,8 +132,8 @@ const router = createRouter({
 router.beforeEach((to, from, next) => {
   document.title = to.meta.title || 'GoBeyond去远方'
 
-  const token = localStorage.getItem('token')
-  const isLoggedInFlag = localStorage.getItem('isLoggedIn') === 'true'
+  const token = readStored('token')
+  const isLoggedInFlag = readStored('isLoggedIn') === 'true'
 
   // 清理失效会话标记（有登录标记但无 token）
   if (isLoggedInFlag && !token) {

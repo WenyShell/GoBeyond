@@ -1,7 +1,7 @@
 <template>
   <header class="main-header" :class="{ 'is-scrolled': isScrolled }">
     <div class="header-container">
-      <!-- Logo -->
+      <!-- 品牌标识 -->
       <router-link to="/" class="brand-link" aria-label="GoBeyond 去远方首页">
         <BrandLogo theme="light" size="md" />
       </router-link>
@@ -116,6 +116,7 @@
 </template>
 
 <script setup>
+/** 全站页头提供导航、搜索和账号菜单。无 Props 或 Emits，通过路由和登录事件同步状态。 */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { Icon } from './ui'
@@ -123,6 +124,7 @@ import BrandLogo from './BrandLogo.vue'
 import { Message } from '@/utils/message'
 import { clearAuthSession, hasActiveSession } from '@/router/inquiryReturn'
 import { readCachedAvatar } from '@/utils/avatar'
+import { readStored } from '@/utils/travelStorage'
 
 const router = useRouter()
 const route = useRoute()
@@ -134,7 +136,7 @@ const isScrolled = ref(false)
 const logoLoadFailed = ref(false)
 
 const isLoggedIn = ref(hasActiveSession())
-const username = ref(localStorage.getItem('username') || '旅行家')
+const username = ref(readStored('username') || '旅行家')
 const userAvatar = ref('')
 const avatarBroken = ref(false)
 
@@ -153,7 +155,7 @@ const avatarInitial = computed(() => {
 
 const syncAuthState = () => {
   isLoggedIn.value = hasActiveSession()
-  username.value = localStorage.getItem('username') || '旅行家'
+  username.value = readStored('username') || '旅行家'
   const avatar = isLoggedIn.value ? readCachedAvatar(username.value) : ''
   if (avatar !== userAvatar.value) avatarBroken.value = false
   userAvatar.value = avatar
@@ -269,7 +271,7 @@ onUnmounted(() => {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 1000;
+  z-index: var(--z-header, 1000);
   height: var(--header-height, 70px);
   background: rgba(250, 249, 246, 0.94);
   backdrop-filter: blur(12px);

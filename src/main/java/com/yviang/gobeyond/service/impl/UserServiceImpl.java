@@ -16,7 +16,15 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 
 /**
- * 用户服务实现类
+ * 用户账号与认证领域服务实现类。
+ *
+ * <p><b>安全约束</b>：</p>
+ * <ul>
+ *   <li>密码统一通过 {@link PasswordUtil} 哈希存储与校验，接口响应绝不回传密文密码；</li>
+ *   <li>个人资料更新严格以 {@code UserContext} 绑定用户为目标，且仅允许修改白名单资料字段，
+ *       彻底免疫 IDOR 越权与 {@code role/status/password} 等敏感字段篡改；</li>
+ *   <li>空白字符串在入库前统一归一化为 {@code null}，避免唯一索引列或 JSON 列被空白值污染。</li>
+ * </ul>
  */
 @Service
 @RequiredArgsConstructor
@@ -35,52 +43,56 @@ public class UserServiceImpl implements UserService {
     private final EmailService emailService;
     private final VerificationCodeService verificationCodeService;
 
+    /**
+     * 校验用户名密码与账号启用状态，签发 JWT 并刷新最后登录时间。
+     *
+     * @param loginRequest 登录请求参数
+     * @return 登录成功返回含 JWT 的脱敏用户信息；账号不存在、密码不匹配或被禁用时返回 {@code null}
+     */
     @Override
     public LoginResponse login(LoginRequest loginRequest) {
-        // 查找用户
         User user = userMapper.selectByUsername(loginRequest.getUsername());
         if (user == null) {
             return null;
         }
-        
-        // 验证密码
         if (!PasswordUtil.matches(loginRequest.getPassword(), user.getPassword())) {
             return null;
         }
-        
-        // 检查用户状态
         if (user.getStatus() != 1) {
             return null;
         }
-        
-        // 生成token
+
         String token = JwtUtil.generateToken(user.getId(), user.getUsername());
-        
-        // 更新最后登录时间
         user.setLastLoginTime(LocalDateTime.now());
         userMapper.update(user);
-        
-        // 返回登录响应（不包含密码等敏感信息）
+
+        // 返回脱敏后的登录响应（绝不包含 password 字段）
         return new LoginResponse(
-            user.getId(),
-            user.getUsername(),
-            user.getEmail(),
-            user.getPhone(),
-            user.getAvatar(),
-            user.getRealName(),
-            user.getRole(),
-            token
+                user.getId(),
+                user.getUsername(),
+                user.getEmail(),
+                user.getPhone(),
+                user.getAvatar(),
+                user.getRealName(),
+                user.getRole(),
+                token
         );
     }
 
+    /**
+     * 注册普通用户账号（强制 {@code role=0, status=1}），校验用户名/邮箱/手机号唯一性并签发 JWT。
+     *
+     * @param registerRequest 注册请求参数
+     * @return 注册成功后的登录态响应
+     * @throws RuntimeException 密码不一致、必填项缺失、唯一字段冲突或落库失败时抛出
+     */
     @Override
     public LoginResponse register(RegisterRequest registerRequest) {
-        // 验证密码确认
         if (!registerRequest.getPassword().equals(registerRequest.getConfirmPassword())) {
             throw new RuntimeException("两次输入的密码不一致");
         }
 
-        // 归一化注册唯一字段，避免空白字符串写入唯一索引列
+        // 归一化注册唯一字段，避免空白字符串写入唯一索引列导致误冲突
         String username = normalizeBlankToNull(registerRequest.getUsername());
         if (username == null) {
             throw new RuntimeException("用户名不能为空");
@@ -93,60 +105,49 @@ public class UserServiceImpl implements UserService {
 
         String phone = normalizeBlankToNull(registerRequest.getPhone());
 
-        // 检查用户名是否已存在
-        User existingUser = userMapper.selectByUsername(username);
-        if (existingUser != null) {
+        if (userMapper.selectByUsername(username) != null) {
             throw new RuntimeException("用户名已存在");
         }
-
-        // 检查邮箱是否已存在
-        User existingEmailUser = userMapper.selectByEmail(email);
-        if (existingEmailUser != null) {
+        if (userMapper.selectByEmail(email) != null) {
             throw new RuntimeException("邮箱已被注册");
         }
-
-        // 检查手机号是否已存在
-        if (phone != null) {
-            User existingPhoneUser = userMapper.selectByPhone(phone);
-            if (existingPhoneUser != null) {
-                throw new RuntimeException("手机号已被注册");
-            }
+        if (phone != null && userMapper.selectByPhone(phone) != null) {
+            throw new RuntimeException("手机号已被注册");
         }
 
-        // 创建用户
         User user = new User();
         user.setUsername(username);
-        user.setPassword(PasswordUtil.encode(registerRequest.getPassword())); // 加密密码
+        user.setPassword(PasswordUtil.encode(registerRequest.getPassword()));
         user.setEmail(email);
         user.setPhone(phone);
         user.setRealName(registerRequest.getRealName());
         user.setGender(registerRequest.getGender());
         user.setBirthday(registerRequest.getBirthday());
-        user.setRole(0); // 默认普通用户
-        user.setStatus(1); // 启用状态
+        user.setRole(0);
+        user.setStatus(1);
         user.setCreateTime(LocalDateTime.now());
-        
-        // 保存到数据库
+
         int result = userMapper.insert(user);
         if (result > 0) {
-            // 生成token
             String token = JwtUtil.generateToken(user.getId(), user.getUsername());
-            
             return new LoginResponse(
-                user.getId(),
-                user.getUsername(),
-                user.getEmail(),
-                user.getPhone(),
-                user.getAvatar(),
-                user.getRealName(),
-                user.getRole(),
-                token
+                    user.getId(),
+                    user.getUsername(),
+                    user.getEmail(),
+                    user.getPhone(),
+                    user.getAvatar(),
+                    user.getRealName(),
+                    user.getRole(),
+                    token
             );
         }
-        
+
         throw new RuntimeException("注册失败，请稍后重试");
     }
 
+    /**
+     * 将空白字符串归一化为 {@code null}，防止空串污染唯一索引列或 JSON 字段。
+     */
     private String normalizeBlankToNull(String value) {
         if (value == null) {
             return null;
@@ -155,16 +156,36 @@ public class UserServiceImpl implements UserService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /**
+     * 按主键查询未删除用户。
+     *
+     * @param id 用户ID
+     * @return 用户实体，不存在返回 {@code null}
+     */
     @Override
     public User getById(Long id) {
         return userMapper.selectById(id);
     }
 
+    /**
+     * 获取当前请求线程绑定的已认证用户。
+     *
+     * @return 当前用户，未认证时返回 {@code null}
+     */
     @Override
     public User getCurrentUser() {
         return com.yviang.gobeyond.interceptor.UserContext.get();
     }
 
+    /**
+     * 更新当前登录用户的个人资料（仅支持白名单字段，防 IDOR 与敏感字段篡改）。
+     *
+     * @param user 待更新字段载体（仅提取 email/phone/realName/idCard/gender/birthday/avatar/preferences）
+     * @return 更新后的最新用户资料
+     * @throws com.yviang.gobeyond.exception.UnauthorizedException 未登录时抛出
+     * @throws com.yviang.gobeyond.exception.BadRequestException   字段超长时抛出
+     * @throws com.yviang.gobeyond.exception.ConflictException     邮箱或手机号被他人占用时抛出
+     */
     @Override
     public User updateUserInfo(User user) {
         User currentUser = getCurrentUser();
@@ -246,58 +267,78 @@ public class UserServiceImpl implements UserService {
         return null;
     }
 
+    /**
+     * 校验原密码后修改当前登录用户密码。
+     *
+     * @param userId      用户ID
+     * @param oldPassword 原明文密码
+     * @param newPassword 新明文密码
+     * @return 更新成功返回 {@code true}
+     * @throws RuntimeException 用户不存在或原密码不匹配时抛出
+     */
     @Override
     public boolean changePassword(Long userId, String oldPassword, String newPassword) {
         User user = userMapper.selectById(userId);
         if (user == null) {
             throw new RuntimeException("用户不存在");
         }
-        
         if (!PasswordUtil.matches(oldPassword, user.getPassword())) {
             throw new RuntimeException("原密码错误");
         }
-        
+
         User updateUser = new User();
         updateUser.setId(userId);
         updateUser.setPassword(PasswordUtil.encode(newPassword));
         updateUser.setUpdateTime(LocalDateTime.now());
-        
+
         return userMapper.update(updateUser) > 0;
     }
 
+    /**
+     * 向已注册邮箱签发并发送 6 位找回密码验证码。
+     *
+     * @param email 注册邮箱地址
+     * @throws RuntimeException 邮箱未注册时抛出
+     */
     @Override
     public void sendResetPasswordCode(String email) {
         User user = userMapper.selectByEmail(email);
         if (user == null) {
             throw new RuntimeException("该邮箱未注册");
         }
-        
         String code = verificationCodeService.generateCodeForEmail(email);
         emailService.sendVerificationCode(email, code);
     }
 
+    /**
+     * 核验邮箱一次性验证码并重置密码，成功后发送安全提醒邮件。
+     *
+     * @param email       注册邮箱
+     * @param code        6 位验证码
+     * @param newPassword 新明文密码
+     * @return 重置成功返回 {@code true}
+     * @throws RuntimeException 验证码无效/过期或用户不存在时抛出
+     */
     @Override
     public boolean resetPassword(String email, String code, String newPassword) {
         if (!verificationCodeService.verifyCode(email, code)) {
             throw new RuntimeException("验证码错误或已过期");
         }
-        
+
         User user = userMapper.selectByEmail(email);
         if (user == null) {
             throw new RuntimeException("用户不存在");
         }
-        
+
         User updateUser = new User();
         updateUser.setId(user.getId());
         updateUser.setPassword(PasswordUtil.encode(newPassword));
         updateUser.setUpdateTime(LocalDateTime.now());
-        
+
         boolean success = userMapper.update(updateUser) > 0;
-        
         if (success) {
             emailService.sendPasswordResetSuccess(email);
         }
-        
         return success;
     }
 }

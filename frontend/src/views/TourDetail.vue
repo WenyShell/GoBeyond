@@ -29,14 +29,17 @@
                 {{ tour.sales > 0 ? `已售 ${tour.sales} 份` : formatGroupSize(tour.groupSize, '人精品团') }}
               </span>
             </div>
-            <button
-              type="button"
-              :class="['fav-hero-btn', { active: isTourFavorited }]"
-              @click="handleToggleFavorite"
-            >
-              <Icon name="heart" :size="16" :filled="isTourFavorited" :color="isTourFavorited ? '#f59e0b' : '#ffffff'" />
-              <span>{{ isTourFavorited ? '已加入心愿单' : '收藏线路' }}</span>
-            </button>
+            <div class="hero-actions">
+              <CompareToggle :tour="tour" scene="tour_detail" variant="pill" />
+              <button
+                type="button"
+                :class="['fav-hero-btn', { active: isTourFavorited }]"
+                @click="handleToggleFavorite"
+              >
+                <Icon name="heart" :size="16" :filled="isTourFavorited" :color="isTourFavorited ? '#f59e0b' : '#ffffff'" />
+                <span>{{ isTourFavorited ? '已加入心愿单' : '收藏线路' }}</span>
+              </button>
+            </div>
           </div>
           <h1 class="tour-title">{{ tour.title }}</h1>
           <div v-if="tour.tags.length > 0" class="hero-tags">
@@ -254,27 +257,11 @@
                 </form>
               </div>
 
-              <!-- 相关推荐 -->
-              <div v-if="relatedTours.length > 0" class="sidebar-card">
-                <h3 class="side-list-title">更多精选线路</h3>
-                <div
-                  v-for="related in relatedTours"
-                  :key="related.id"
-                  class="related-item"
-                  @click="router.push(`/tour/${related.id}`)"
-                >
-                  <img :src="related.image" :alt="related.title" @error="handleImageError" />
-                  <div class="related-info">
-                    <h4>{{ related.title }}</h4>
-                    <span class="related-dur">{{ related.duration }}</span>
-                    <span class="related-price">¥{{ related.price }}起</span>
-                  </div>
-                </div>
-              </div>
             </aside>
           </div>
         </div>
       </section>
+      <SimilarInspiration :key="tourId" :id="tourId" target-type="tour" />
     </div>
 
     <!-- 错误 / 不存在态 -->
@@ -331,10 +318,13 @@
 </template>
 
 <script setup>
+/** 线路详情组合行程、预订、咨询和相似线路。无 Props 或 Emits，路由 ID 决定当前线路。 */
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import InquiryForm from '@/components/InquiryForm.vue'
 import TrendChart from '@/components/TrendChart.vue'
+import CompareToggle from '@/components/CompareToggle.vue'
+import SimilarInspiration from '@/components/SimilarInspiration.vue'
 import { buildTourPriceTrend } from '@/utils/trends'
 import { isFavorite, toggleFavorite } from '@/utils/favorites'
 import {
@@ -343,7 +333,7 @@ import {
   hasActiveSession,
   inquirySourceId
 } from '@/router/inquiryReturn'
-import { orderApi, tourApi } from '@/api'
+import { orderApi, reportRecommendationEvent, tourApi } from '@/api'
 import { Button, DatePicker, Icon } from '@/components/ui'
 import { Message } from '@/utils/message'
 import { handleImageError } from '@/utils/media'
@@ -363,7 +353,6 @@ const loading = ref(false)
 const errorMessage = ref('')
 const tour = ref(null)
 const extraItinerary = ref([])
-const relatedTours = ref([])
 const favVersion = ref(0)
 
 const isTourFavorited = computed(() => {
@@ -394,7 +383,7 @@ const priceTrendAnnotations = computed(() => [
   { index: priceTrend.value.highIdx, label: '旺季高点', series: 'primary', tone: 'gold' }
 ])
 
-const tourId = computed(() => parseInt(route.params.id, 10))
+const tourId = computed(() => route.name === 'TourDetail' ? inquirySourceId(route.params.id) : null)
 const tourInquiryId = computed(() => inquirySourceId(route.params.id))
 
 const itineraryList = computed(() => {
@@ -543,70 +532,62 @@ const closeSuccessModal = () => {
   orderSuccessModal.visible = false
 }
 
-const fetchItinerary = async () => {
-  if (!tourId.value) return
+let detailRequest
+
+const fetchItinerary = async (id, signal) => {
   try {
-    const data = await tourApi.getTourItinerary(tourId.value)
+    const data = await tourApi.getTourItinerary(id, { signal })
+    if (signal.aborted) return
     const { list } = extractListAndTotal(data)
     extraItinerary.value = normalizeItinerary(list.length ? list : data)
   } catch {
-    extraItinerary.value = []
-  }
-}
-
-const fetchRelatedTours = async () => {
-  try {
-    let data
-    try {
-      data = await tourApi.getFeaturedTours(4, { silent: true })
-    } catch {
-      data = await tourApi.getTours({ page: 1, size: 4 }, { silent: true })
-    }
-    const { list } = extractListAndTotal(data)
-    relatedTours.value = list
-      .map(normalizeTour)
-      .filter(t => t.id !== tourId.value)
-      .slice(0, 3)
-  } catch {
-    relatedTours.value = []
+    if (!signal.aborted) extraItinerary.value = []
   }
 }
 
 const fetchTourDetail = async () => {
-  if (!tourId.value) return
+  detailRequest?.abort()
+  const id = tourId.value
+  if (!id) {
+    tour.value = null
+    loading.value = false
+    return
+  }
+  const controller = new AbortController()
+  detailRequest = controller
+  const { signal } = controller
   loading.value = true
   errorMessage.value = ''
   extraItinerary.value = []
   try {
-    const data = await tourApi.getTourDetail(tourId.value, { silent: true })
-    tour.value = data ? normalizeTour(data) : null
-    if (tour.value) {
-      const tasks = [fetchRelatedTours()]
-      if (!tour.value.itinerary || tour.value.itinerary.length === 0) {
-        tasks.push(fetchItinerary())
-      }
-      await Promise.all(tasks)
-    }
+    const data = await tourApi.getTourDetail(id, { silent: true, signal })
+    if (signal.aborted) return
+    tour.value = data?.id != null ? normalizeTour(data) : null
+    if (tour.value && !tour.value.itinerary.length) await fetchItinerary(id, signal)
   } catch (error) {
-    console.error('获取旅游产品详情失败:', error)
+    if (signal.aborted) return
     errorMessage.value = error?.message || '加载旅游产品详情失败'
     tour.value = null
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
-watch(() => route.params.id, () => {
-  fetchTourDetail()
-})
+// 详情路由复用同一个组件，ID 变化只上报一次浏览，并取消旧线路请求。
+watch(tourId, id => {
+  if (id) void reportRecommendationEvent({
+    targetType: 'tour', targetId: id, actionType: 'view', sourceScene: 'tour_detail'
+  })
+  void fetchTourDetail()
+}, { immediate: true })
 
 onMounted(() => {
-  fetchTourDetail()
   window.addEventListener('favorites-changed', syncFavorites)
   window.addEventListener('auth-changed', syncFavorites)
 })
 
 onUnmounted(() => {
+  detailRequest?.abort()
   window.removeEventListener('favorites-changed', syncFavorites)
   window.removeEventListener('auth-changed', syncFavorites)
 })
@@ -624,7 +605,7 @@ onUnmounted(() => {
 .w-70 { width: 70%; }
 .w-90 { width: 90%; }
 
-/* Hero */
+/* 顶部头图区域 */
 .hero-section {
   position: relative;
   height: 440px;
@@ -669,6 +650,8 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 10px;
 }
+
+.hero-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .fav-hero-btn {
   display: inline-flex;

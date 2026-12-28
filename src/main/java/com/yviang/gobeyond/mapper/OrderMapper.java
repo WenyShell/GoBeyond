@@ -79,4 +79,11 @@ public interface OrderMapper {
      * 根据ID删除订单
      */
     int deleteById(Long id);
+
+    /**
+     * 查询有效订单集合（仅 {@code status IN (1, 2, 3)}，排除已取消与已退款），供推荐引擎构建画像与协同过滤矩阵。
+     *
+     * @return 有效订单列表
+     */
+    List<Order> selectValidOrdersForRecommendation();
 }

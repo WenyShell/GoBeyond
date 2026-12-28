@@ -12,14 +12,15 @@
       <span>旅行助理</span>
     </button>
 
-    <!-- 对话与配置抽屉 -->
-    <transition name="drawer-slide">
-      <section
-        v-if="isOpen"
-        :class="['ai-drawer', { 'is-wide': isWide }]"
-        role="dialog"
-        aria-label="去远方旅行助理"
-      >
+    <!-- 对话与配置抽屉（挂载至 body 顶层，避免与悬浮入口共享低层级 stacking context） -->
+    <Teleport to="body">
+      <transition name="drawer-slide">
+        <section
+          v-if="isOpen"
+          :class="['ai-drawer', { 'is-wide': isWide }]"
+          role="dialog"
+          aria-label="去远方旅行助理"
+        >
         <!-- 顶栏 -->
         <header class="drawer-header">
           <div class="header-left">
@@ -125,7 +126,7 @@
                 <!-- 结构化富卡片区 -->
                 <div v-if="msg.cards && msg.cards.length > 0" class="cards-stack">
                   <template v-for="(card, cIdx) in msg.cards" :key="`${msg.id}-c-${cIdx}`">
-                    <!-- 1. tour_list -->
+                    <!-- 1. 推荐线路卡片（tour_list） -->
                     <div v-if="card.type === 'tour_list'" class="rich-card">
                       <div class="rich-card-head">
                         <strong>{{ card.payload.title || '推荐线路' }}</strong>
@@ -145,6 +146,10 @@
                           />
                           <div class="mini-tour-info">
                             <h4>{{ tour.title || tour.name }}</h4>
+                            <RecommendationReason :value="tour.recommendReason" quiet />
+                            <div v-if="tour.matchTags?.length" class="mini-match-tags">
+                              <span v-for="tag in tour.matchTags" :key="tag">{{ tag }}</span>
+                            </div>
                             <div class="mini-tour-meta">
                               <span>{{ tour.duration || (tour.days ? `${tour.days}天` : '多日游') }}</span>
                               <span>{{ Number(tour.rating || 4.8).toFixed(1) }} 分</span>
@@ -161,13 +166,19 @@
                               >
                                 帮我预订
                               </button>
+                              <button v-if="tour.id != null" type="button" class="mini-tour-favorite"
+                                :aria-label="isTourFavorite(tour.id) ? '取消收藏' : '收藏线路'"
+                                :title="isTourFavorite(tour.id) ? '取消收藏' : '收藏线路'"
+                                :aria-pressed="isTourFavorite(tour.id)" @click="toggleTourFavorite(tour)">
+                                <Icon name="heart" :size="15" :filled="isTourFavorite(tour.id)" />
+                              </button>
                             </div>
                           </div>
                         </article>
                       </div>
                     </div>
 
-                    <!-- 2. tour_compare -->
+                    <!-- 2. 线路对比卡片（tour_compare） -->
                     <div v-else-if="card.type === 'tour_compare'" class="rich-card">
                       <div class="rich-card-head">
                         <strong>{{ card.payload.title || '线路对比' }}</strong>
@@ -322,7 +333,7 @@
                       <p v-else class="empty-inline">这份清单还没有物品。</p>
                     </div>
 
-                    <!-- 4. inquiry_draft -->
+                    <!-- 4. 咨询草稿卡片（inquiry_draft） -->
                     <div v-else-if="card.type === 'inquiry_draft'" :id="`inquiry-draft-${msg.id}-${cIdx}`" class="rich-card draft-card">
                       <div class="rich-card-head">
                         <strong>咨询单确认</strong>
@@ -368,7 +379,7 @@
                       <p v-if="card.error" class="card-error">{{ card.error }}</p>
                     </div>
 
-                    <!-- 5. order_receipt -->
+                    <!-- 5. 预订单回执卡片（order_receipt） -->
                     <div v-else-if="card.type === 'order_receipt'" class="rich-card receipt-card">
                       <div class="receipt-head">
                         <Icon name="check-circle" :size="18" color="#1b4332" />
@@ -385,7 +396,7 @@
                       </button>
                     </div>
 
-                    <!-- 6. inquiry_receipt -->
+                    <!-- 6. 咨询单回执卡片（inquiry_receipt） -->
                     <div v-else-if="card.type === 'inquiry_receipt'" class="rich-card receipt-card">
                       <div class="receipt-head">
                         <Icon name="check-circle" :size="18" color="#1b4332" />
@@ -400,7 +411,7 @@
                       </button>
                     </div>
 
-                    <!-- 7. my_records -->
+                    <!-- 7. 我的近期记录卡片（my_records） -->
                     <div v-else-if="card.type === 'my_records'" class="rich-card">
                       <div class="rich-card-head">
                         <strong>我的近期记录</strong>
@@ -441,7 +452,7 @@
                       </p>
                     </div>
 
-                    <!-- 8. auth_required -->
+                    <!-- 8. 登录引导卡片（auth_required） -->
                     <div v-else-if="card.type === 'auth_required'" class="rich-card auth-card">
                       <p>{{ card.payload.message || '这项操作需要先登录您的账号。' }}</p>
                       <Button type="primary" size="small" @click="goToLogin">前往登录</Button>
@@ -465,6 +476,10 @@
 
           <!-- 底部输入栏 -->
           <form class="chat-composer" @submit.prevent="handleSubmitInput">
+            <p v-if="incomingPrompt" class="pending-compare-prompt">
+              <button type="button" class="travel-text-action" :disabled="!canInsertPrompt"
+                @click="insertComparePrompt">插入线路对比问题</button>
+            </p>
             <p v-if="speechState !== 'idle'" class="speech-status" role="status">
               {{ speechState === 'listening' ? '正在聆听… 点击麦克风停止' : '正在开启麦克风…' }}
             </p>
@@ -577,15 +592,18 @@
             </div>
           </form>
         </div>
-      </section>
-    </transition>
+        </section>
+      </transition>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
+/** 旅行助理处理对话、富卡片、语音和配置。无 Props 或 Emits，全局事件可打开面板或带入对比问题。 */
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { aiApi } from '@/api'
+import RecommendationReason from '@/components/RecommendationReason.vue'
 import { Button, DatePicker, Icon } from '@/components/ui'
 import { Message } from '@/utils/message'
 import { handleImageError, resolveImageUrl } from '@/utils/media'
@@ -602,6 +620,9 @@ import { isUnauthorized } from '@/utils/chatStream'
 import { renderAssistantMarkdown } from '@/utils/markdown'
 import { createSpeechInput } from '@/utils/speechInput'
 import { inquiryTypes } from '@/utils/inquiry'
+import { isFavorite, toggleFavorite } from '@/utils/favorites'
+import { compareDrawerOpen } from '@/utils/compare'
+import { preferencesOpen } from '@/utils/preferences'
 import { clearAuthSession, hasActiveSession, resolveSafeReturn } from '@/router/inquiryReturn'
 
 const router = useRouter()
@@ -612,13 +633,23 @@ const isWide = ref(false)
 const activeView = ref('chat')
 const inputText = ref('')
 const sending = ref(false)
+const incomingPrompt = ref('')
+const favoriteRevision = ref(0)
 const messagesRef = ref(null)
 const composerInputRef = ref(null)
 const speechState = ref('idle')
 const speechButtonLabel = computed(() => speechState.value === 'idle' ? '开始语音输入' : '停止语音输入')
 let speechRange = null
-let composingDraft = false
+const composingDraft = ref(false)
 let queuedTranscript = null
+
+const canInsertPrompt = computed(() => !sending.value && speechState.value === 'idle' && !composingDraft.value)
+const syncFavoriteCards = () => { favoriteRevision.value++ }
+const isTourFavorite = id => {
+  void favoriteRevision.value
+  return isFavorite('tours', id)
+}
+const toggleTourFavorite = tour => toggleFavorite('tours', tour)
 
 const speechInput = createSpeechInput({
   onState(state) {
@@ -626,7 +657,7 @@ const speechInput = createSpeechInput({
     if (state === 'idle' && queuedTranscript === null) speechRange = null
   },
   onTranscript({ text }) {
-    if (composingDraft) queuedTranscript = text
+    if (composingDraft.value) queuedTranscript = text
     else updateSpeechDraft(text)
   },
   onError: message => Message.warning(message)
@@ -663,7 +694,7 @@ const composerText = computed({
     inputText.value = updated
     if (!speechRange || previous === updated) return
 
-    // Track edits around the dictated range so new recognition results replace only speech.
+    // 根据前后公共文本找出手动修改范围，让后续识别只覆盖语音区间。
     let start = 0
     while (start < previous.length && start < updated.length && previous[start] === updated[start]) start++
     let end = previous.length
@@ -676,14 +707,14 @@ const composerText = computed({
       speechRange.start += newEnd - end
       speechRange.end += newEnd - end
     } else if (start < speechRange.end) {
-      // An edit within the dictated text takes ownership of that draft.
+      // 用户直接改写了语音区间，停止识别并保留手动修改。
       stopSpeech()
     }
   }
 })
 
 function finishDraftComposition() {
-  composingDraft = false
+  composingDraft.value = false
   nextTick(() => {
     const text = queuedTranscript
     queuedTranscript = null
@@ -695,7 +726,7 @@ function finishDraftComposition() {
 function stopSpeech() {
   speechRange = null
   queuedTranscript = null
-  composingDraft = false
+  composingDraft.value = false
   speechInput.stop()
 }
 
@@ -715,8 +746,14 @@ watch([isOpen, activeView], ([open, view]) => {
 
 
 const SESSION_KEY = 'gobeyond:ai:sessionId'
-const sessionId = ref(sessionStorage.getItem(SESSION_KEY) || `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
-sessionStorage.setItem(SESSION_KEY, sessionId.value)
+function storedAssistantSession() {
+  try { return sessionStorage.getItem(SESSION_KEY) } catch { return null }
+}
+function persistAssistantSession(id) {
+  try { sessionStorage.setItem(SESSION_KEY, id) } catch { /* 会话仍可在当前页面使用。 */ }
+}
+const sessionId = ref(storedAssistantSession() || `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
+persistAssistantSession(sessionId.value)
 
 const messages = ref([])
 let activeReply = null
@@ -1027,6 +1064,7 @@ const sendMessage = async (text) => {
     cards: []
   })
   const controller = new AbortController()
+  // 每轮 SSE 独立管理气泡和取消信号，旧轮次结束时无法清除新轮次状态。
   activeReply = { controller, message }
   sending.value = true
   messages.value.push({ id: `u_${stamp}`, role: 'user', content: text }, message)
@@ -1048,6 +1086,7 @@ const sendMessage = async (text) => {
         scrollToBottom()
       },
       onFallback() {
+        // 普通请求会返回完整答复，回退前清除流式接口留下的片段。
         message.content = ''
         message.displaySteps = []
         message.currentStep = ''
@@ -1058,7 +1097,7 @@ const sendMessage = async (text) => {
     const { reply, cards, ...metadata } = res || {}
     if (metadata.sessionId) {
       sessionId.value = metadata.sessionId
-      sessionStorage.setItem(SESSION_KEY, metadata.sessionId)
+      persistAssistantSession(metadata.sessionId)
     }
     syncEngineFromResponse(metadata)
     if (typeof reply === 'string' && reply) message.content = reply
@@ -1242,7 +1281,7 @@ const handleClearSession = async () => {
   packingChecksById.clear()
   messages.value = []
   sessionId.value = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-  sessionStorage.setItem(SESSION_KEY, sessionId.value)
+  persistAssistantSession(sessionId.value)
   try {
     await aiApi.clearSession(oldId)
   } catch {
@@ -1252,18 +1291,46 @@ const handleClearSession = async () => {
 }
 
 const handleOpenEvent = (event) => {
-  const view = event?.detail?.view || 'chat'
+  const prompt = typeof event?.detail?.prompt === 'string' ? event.detail.prompt.trim() : ''
+  const view = prompt ? 'chat' : event?.detail?.view || 'chat'
   openPanel(view)
+  if (prompt) incomingPrompt.value = prompt
 }
+
+const closeForModalDrawer = () => {
+  if (isOpen.value) isOpen.value = false
+}
+
+watch(compareDrawerOpen, (open) => {
+  if (open && isOpen.value) isOpen.value = false
+})
+
+function insertComparePrompt() {
+  if (!incomingPrompt.value || !canInsertPrompt.value) return
+  inputText.value = inputText.value.trim() ? inputText.value + '\n\n' + incomingPrompt.value : incomingPrompt.value
+  incomingPrompt.value = ''
+  nextTick(() => composerInputRef.value?.focus())
+}
+
+// 正在听写、输入中文或接收回复时先保留问题；草稿有内容时由用户决定是否插入。
+watch([incomingPrompt, inputText, canInsertPrompt, isOpen, activeView], () => {
+  if (isOpen.value && activeView.value === 'chat' && !inputText.value.trim()) insertComparePrompt()
+})
 
 onMounted(() => {
   window.addEventListener('open-ai-assistant', handleOpenEvent)
+  window.addEventListener(preferencesOpen, closeForModalDrawer)
+  window.addEventListener('favorites-changed', syncFavoriteCards)
+  window.addEventListener('auth-changed', syncFavoriteCards)
 })
 
 onUnmounted(() => {
   stopSpeech()
   cancelReply()
   window.removeEventListener('open-ai-assistant', handleOpenEvent)
+  window.removeEventListener(preferencesOpen, closeForModalDrawer)
+  window.removeEventListener('favorites-changed', syncFavoriteCards)
+  window.removeEventListener('auth-changed', syncFavoriteCards)
 })
 </script>
 
@@ -1272,7 +1339,7 @@ onUnmounted(() => {
   position: fixed;
   right: 28px;
   bottom: 28px;
-  z-index: 9998;
+  z-index: var(--z-ai-launcher, 970);
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1309,7 +1376,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  z-index: 9999;
+  z-index: var(--z-ai-drawer, 2810);
   transition: width 0.16s ease;
 }
 
@@ -1705,7 +1772,7 @@ onUnmounted(() => {
   color: #6f6c64;
 }
 
-/* tour_list */
+/* 推荐线路列表卡片（tour_list） */
 .mini-tour-list {
   display: flex;
   flex-direction: column;
@@ -1763,7 +1830,15 @@ onUnmounted(() => {
 .mini-tour-actions {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
 }
+
+.mini-match-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.mini-match-tags span { padding: 0 6px; border-radius: var(--radius-pill); background: var(--bg-subtle); color: var(--text-secondary); font-size: 11px; }
+.mini-tour-favorite { display: grid; place-items: center; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; padding: 4px 6px; }
+.mini-tour-favorite[aria-pressed="true"] { color: var(--brand-primary); }
+.pending-compare-prompt { grid-column: 1 / -1; font-size: 12px; }
+.pending-compare-prompt button:disabled { opacity: .6; cursor: default; }
 
 .mini-btn {
   padding: 4px 10px;
@@ -1794,7 +1869,7 @@ onUnmounted(() => {
   background: #2d6a4f;
 }
 
-/* tour_compare */
+/* 线路对比表格卡片（tour_compare） */
 .compare-table-wrap {
   overflow-x: auto;
 }
@@ -1839,7 +1914,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* order_draft & inquiry_draft */
+/* 订单与咨询草稿表单卡片（order_draft & inquiry_draft） */
 .draft-card {
   background: #faf9f6;
 }
@@ -2002,7 +2077,7 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-/* my_records & auth_required */
+/* 个人记录与登录引导卡片（my_records & auth_required） */
 .record-section {
   margin-top: 8px;
 }
@@ -2499,6 +2574,7 @@ onUnmounted(() => {
     inset: 0;
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     max-width: 100vw;
     border-radius: 0;
     border: none;

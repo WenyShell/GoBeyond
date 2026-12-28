@@ -107,7 +107,39 @@
       </div>
     </section>
 
-    <!-- 精选线路：干净画册卡片 -->
+    <section class="editorial-section recommendation-section" :aria-busy="recommendationsLoading">
+      <div class="container">
+        <div class="section-head recommendation-head">
+          <div>
+            <h2 class="section-title">{{ recommendationResult.isPersonalized ? '合你心意的行程' : '当季编辑精选' }}</h2>
+            <p class="section-subtitle">{{ recommendationResult.subtitle || '从眼下适合出发的线路里，挑几条慢慢看。' }}</p>
+          </div>
+          <div class="recommendation-actions">
+            <button type="button" class="travel-text-action" @click="openTravelPreferences">调整旅行偏好</button>
+            <button type="button" class="travel-text-action" :disabled="recommendationsLoading || !recommendationItems.length"
+              @click="fetchRecommendations(true)">换一组</button>
+          </div>
+        </div>
+        <div v-if="showQuickPreferences" class="recommendation-chips" aria-label="试试旅行风格">
+          <button v-for="tag in recommendationChips" :key="tag" type="button" class="travel-chip"
+            :aria-pressed="quickPreference === tag" @click="chooseQuickPreference(tag)">{{ tag }}</button>
+        </div>
+        <div v-if="recommendationsLoading" class="recommendation-layout" aria-hidden="true">
+          <div v-for="slot in 3" :key="slot" class="recommendation-placeholder">
+            <div></div><span></span>
+          </div>
+        </div>
+        <div v-else-if="recommendationItems.length" class="recommendation-layout">
+          <RecommendationCard v-for="item in recommendationItems" :key="item.id" :item="item" @select="reportRecommendationClick" />
+        </div>
+        <p v-else-if="recommendationFailed" class="recommendation-status">
+          推荐暂时没能加载。<button type="button" class="travel-text-action" @click="fetchRecommendations()">重试</button>
+        </p>
+        <p v-else class="recommendation-status">暂时没有合适的线路，可以调整偏好再看看。</p>
+      </div>
+    </section>
+
+    <!-- 在售精选线路画册 -->
     <section class="editorial-section border-top">
       <div class="container">
         <div class="section-head">
@@ -222,12 +254,16 @@
 </template>
 
 <script setup>
+/** 首页组织目的地、独立推荐和在售线路。无 Props 或 Emits，通过全局偏好事件刷新推荐。 */
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Button, Icon } from '@/components/ui'
-import { bannerApi, destinationApi, tourApi, tagApi } from '@/api'
+import RecommendationCard from '@/components/RecommendationCard.vue'
+import { bannerApi, destinationApi, getPersonalizedRecommendations, reportRecommendationEvent, tourApi, tagApi } from '@/api'
 import { FALLBACK_TRAVEL_IMAGE, handleImageError, resolveImageUrl } from '@/utils/media'
 import { extractListAndTotal, formatGroupSize, normalizeDestination, normalizeTour } from '@/utils/normalize'
+import { normalizeRecommendations } from '@/utils/recommendations'
+import { openTravelPreferences, preferenceGroups, preferenceParams, preferencesChanged, preferenceTag } from '@/utils/preferences'
 
 const router = useRouter()
 
@@ -266,6 +302,64 @@ const carouselItems = ref([...defaultBanners])
 const featuredDestinations = ref([])
 const featuredTours = ref([])
 const tagsList = ref([])
+const emptyRecommendations = () => ({ items: [], subtitle: '', isPersonalized: false })
+const recommendationResult = ref(emptyRecommendations())
+const recommendationsLoading = ref(true)
+const recommendationFailed = ref(false)
+const quickPreference = ref('')
+const showQuickPreferences = ref(!Object.keys(preferenceParams()).length)
+const recommendationChips = preferenceGroups[0].options.slice(0, 5)
+const fallbackExcluded = ref([])
+let recommendationRequest = 0
+let homeActive = false
+const recommendationItems = computed(() => {
+  if (!recommendationFailed.value) return recommendationResult.value.items
+  const alternatives = featuredTours.value.filter(tour => !fallbackExcluded.value.includes(String(tour.id)))
+  return (alternatives.length ? alternatives : featuredTours.value).slice(0, 3)
+})
+
+async function fetchRecommendations(changeGroup = false) {
+  const token = ++recommendationRequest
+  const excludeIds = changeGroup ? recommendationItems.value.map(item => item.id) : []
+  const preferences = preferenceParams()
+  showQuickPreferences.value = !Object.keys(preferences).length
+  if (showQuickPreferences.value && quickPreference.value) preferences.tags = [preferenceTag(quickPreference.value)]
+  recommendationsLoading.value = true
+  try {
+    const data = await getPersonalizedRecommendations({
+      limit: 3, scene: 'home', month: new Date().getMonth() + 1, excludeIds, ...preferences
+    })
+    // 连续点击风格或登录同步时，只提交最后一次请求的结果。
+    if (token !== recommendationRequest) return
+    recommendationResult.value = normalizeRecommendations(data, normalizeTour)
+    recommendationResult.value.items = recommendationResult.value.items.slice(0, 3)
+    recommendationFailed.value = false
+  } catch {
+    if (token !== recommendationRequest) return
+    recommendationResult.value = emptyRecommendations()
+    fallbackExcluded.value = excludeIds.map(String)
+    recommendationFailed.value = true
+  } finally {
+    if (token === recommendationRequest) recommendationsLoading.value = false
+  }
+}
+
+function chooseQuickPreference(tag) {
+  quickPreference.value = quickPreference.value === tag ? '' : tag
+  void fetchRecommendations()
+}
+
+function refreshSavedPreferences() {
+  quickPreference.value = ''
+  void fetchRecommendations()
+}
+
+function reportRecommendationClick(item) {
+  if (recommendationFailed.value) return
+  void reportRecommendationEvent({
+    targetType: 'tour', targetId: item.id, actionType: 'click_rec', sourceScene: 'home'
+  })
+}
 
 const activeSlide = computed(() => carouselItems.value[currentSlide.value] || defaultBanners[0])
 
@@ -412,12 +506,18 @@ const goToTagTours = (tag) => {
 }
 
 onMounted(async () => {
+  homeActive = true
+  window.addEventListener(preferencesChanged, refreshSavedPreferences)
+  void fetchRecommendations()
   await Promise.all([fetchBanners(), fetchDestinations(), fetchTours(), fetchTags()])
-  startAutoPlay()
+  if (homeActive) startAutoPlay()
 })
 
 onUnmounted(() => {
+  homeActive = false
+  recommendationRequest++
   stopAutoPlay()
+  window.removeEventListener(preferencesChanged, refreshSavedPreferences)
 })
 </script>
 
@@ -648,6 +748,36 @@ onUnmounted(() => {
   padding-bottom: 2px;
   border-bottom: 1px solid #1b4332;
   white-space: nowrap;
+}
+
+.recommendation-section { background: var(--bg-subtle); border-block: 1px solid var(--border-light); }
+.recommendation-head { margin-bottom: 19px; }
+.recommendation-actions, .recommendation-chips { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.recommendation-actions { flex-shrink: 0; }
+.recommendation-actions button:disabled { color: var(--text-secondary); cursor: default; opacity: .7; }
+.recommendation-chips { margin-bottom: 19px; gap: 8px; }
+.recommendation-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.recommendation-layout > :first-child { grid-row: span 2; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.recommendation-layout > :first-child :deep(.recommendation-photo), .recommendation-layout > :first-child.recommendation-placeholder > div { aspect-ratio: 16 / 9; }
+.recommendation-layout > :not(:first-child) { display: grid; grid-template-columns: minmax(0, 39%) minmax(0, 1fr); }
+.recommendation-layout > :not(:first-child) :deep(.recommendation-photo), .recommendation-layout > :not(:first-child).recommendation-placeholder > div { min-height: 135px; }
+.recommendation-layout > :not(:first-child) :deep(.recommendation-copy) { display: flex; flex-direction: column; justify-content: center; padding: 14px 16px; }
+.recommendation-layout > :not(:first-child) :deep(h3) { font-size: 17px; line-height: 1.42; letter-spacing: -0.01em; text-wrap: balance; }
+.recommendation-layout > :first-child :deep(h3) { font-size: clamp(19px, 2vw, 24px); }
+.recommendation-placeholder { background: var(--bg-page); border: 1px solid var(--border-light); border-radius: var(--radius-md); overflow: hidden; }
+.recommendation-placeholder > div { background: var(--border-light); }
+.recommendation-placeholder span { width: 62%; height: 13px; border-radius: 4px; background: var(--bg-subtle); margin: 24px 16px; }
+.recommendation-layout > :first-child.recommendation-placeholder { padding-bottom: 44px; }
+.recommendation-status { color: var(--text-secondary); }
+@media (max-width: 1024px) {
+  .recommendation-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; }
+  .recommendation-layout > :first-child { grid-row: auto; grid-column: 1 / -1; }
+  .recommendation-layout > :first-child :deep(.recommendation-photo), .recommendation-layout > :first-child.recommendation-placeholder > div { aspect-ratio: 5 / 2; }
+  .recommendation-layout > :not(:first-child) { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); }
+}
+@media (max-width: 680px) {
+  .recommendation-layout { grid-template-columns: minmax(0, 1fr); }
+  .recommendation-layout > :first-child :deep(.recommendation-photo), .recommendation-layout > :first-child.recommendation-placeholder > div { aspect-ratio: 16 / 9; }
 }
 
 /* 非对称杂志拼图网格 */

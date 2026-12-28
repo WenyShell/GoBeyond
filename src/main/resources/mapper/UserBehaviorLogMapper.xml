@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yviang.gobeyond.mapper.UserBehaviorLogMapper">
+
+    <resultMap id="BaseResultMap" type="com.yviang.gobeyond.entity.UserBehaviorLog">
+        <id property="id" column="id"/>
+        <result property="userId" column="user_id"/>
+        <result property="visitorId" column="visitor_id"/>
+        <result property="targetType" column="target_type"/>
+        <result property="targetId" column="target_id"/>
+        <result property="actionType" column="action_type"/>
+        <result property="sourceScene" column="source_scene"/>
+        <result property="weight" column="weight"/>
+        <result property="metadata" column="metadata"/>
+        <result property="createTime" column="create_time"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, user_id, visitor_id, target_type, target_id, action_type, source_scene, weight, metadata, create_time
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO user_behavior_log (
+            user_id, visitor_id, target_type, target_id, action_type, source_scene, weight, metadata, create_time
+        ) VALUES (
+            #{userId}, #{visitorId}, #{targetType}, #{targetId}, #{actionType}, #{sourceScene},
+            #{weight}, #{metadata}, COALESCE(#{createTime}, NOW())
+        )
+    </insert>
+
+    <select id="countRecentBehavior" resultType="int">
+        SELECT COUNT(*)
+        FROM user_behavior_log
+        WHERE target_type = #{targetType}
+          AND target_id = #{targetId}
+          AND action_type = #{actionType}
+          AND create_time &gt;= #{since}
+        <choose>
+            <when test="userId != null">
+                AND user_id = #{userId}
+            </when>
+            <otherwise>
+                AND user_id IS NULL AND visitor_id = #{visitorId}
+            </otherwise>
+        </choose>
+    </select>
+
+    <select id="selectByUserId" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM user_behavior_log
+        WHERE user_id = #{userId}
+        ORDER BY create_time DESC, id DESC
+    </select>
+
+    <select id="selectByVisitorId" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM user_behavior_log
+        WHERE visitor_id = #{visitorId}
+        ORDER BY create_time DESC, id DESC
+    </select>
+
+    <select id="selectRecentForRecommendation" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM user_behavior_log
+        <where>
+            <if test="since != null">
+                create_time &gt;= #{since}
+            </if>
+        </where>
+        ORDER BY create_time DESC, id DESC
+    </select>
+
+</mapper>

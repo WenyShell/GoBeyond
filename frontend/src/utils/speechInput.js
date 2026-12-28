@@ -9,6 +9,11 @@ const speechErrors = {
   'language-not-supported': '当前浏览器的语音识别不支持普通话。'
 }
 
+/**
+ * 把浏览器识别错误转换成中文提示。
+ * @param {string} code 语音识别错误码。
+ * @returns {string} 未知错误使用通用重试提示。
+ */
 export function speechErrorMessage(code) {
   return Object.hasOwn(speechErrors, code) ? speechErrors[code] : '语音识别未能完成，请重试。'
 }
@@ -19,6 +24,11 @@ function getRecognition(browser) {
   return null
 }
 
+/**
+ * 检测浏览器的标准或带前缀的语音识别能力。
+ * @param {Window} [browser] 浏览器窗口。
+ * @returns {boolean} 无可用实现时返回 false。
+ */
 export function isSpeechRecognitionSupported(browser = globalThis.window) {
   return Boolean(getRecognition(browser))
 }
@@ -37,11 +47,17 @@ function abortRecognition(recognition) {
     try {
       recognition.stop()
     } catch {
-      // A pending start may still fire. Retry cancellation in its start handler.
+      // 若权限交互尚未完成，等启动回调触发时再次取消。
     }
   }
 }
 
+/**
+ * 管理一次或多次普通话识别，隔离已结束会话的回调。
+ * @param {object} [handlers] 状态、全文转写和错误回调。
+ * @param {Window} [browser] 浏览器窗口。
+ * @returns {{start:Function,stop:Function}} 不支持或启动失败时 start 返回 false。
+ */
 export function createSpeechInput({ onState, onTranscript, onError } = {}, browser = globalThis.window) {
   let active = null
 
@@ -50,7 +66,7 @@ export function createSpeechInput({ onState, onTranscript, onError } = {}, brows
     const recognition = active
     active = null
     recognition.onresult = recognition.onerror = null
-    // Some browsers start after a pending permission prompt resolves.
+    // 用户关闭语音后，浏览器的权限提示仍可能触发延迟启动。
     recognition.onstart = () => abortRecognition(recognition)
     abortRecognition(recognition)
     onState?.('idle')
@@ -78,7 +94,7 @@ export function createSpeechInput({ onState, onTranscript, onError } = {}, brows
       }
       recognition.onresult = ({ results, resultIndex }) => {
         if (active !== recognition) return
-        // Results are indexed snapshots: interim entries can change or disappear.
+        // 按结果索引覆盖临时语句，避免同一句话在多次回调中重复。
         parts.length = results.length
         for (let index = resultIndex ?? 0; index < results.length; index++) {
           const result = results[index]

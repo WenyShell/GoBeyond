@@ -22,6 +22,9 @@
 
     <!-- 全局 Spring AI 旅行智能助理 -->
     <AiAssistant v-if="!isAuthPage" />
+    <TravelPreferenceDrawer :open="preferencesVisible" @close="preferencesVisible = false" @saved="preferencesVisible = false" />
+    <CompareBar v-if="!isAuthPage" />
+    <CompareDrawer v-if="!isAuthPage" />
   </div>
 </template>
 
@@ -31,10 +34,18 @@ import { useRoute } from 'vue-router'
 import Header from '@/components/Header.vue'
 import Footer from '@/components/Footer.vue'
 import AiAssistant from '@/components/AiAssistant.vue'
+import CompareBar from '@/components/CompareBar.vue'
+import CompareDrawer from '@/components/CompareDrawer.vue'
+import TravelPreferenceDrawer from '@/components/TravelPreferenceDrawer.vue'
 import { Icon } from '@/components/ui'
+import { getFavorites, getTravelPreferences, syncFavoritesApi, toggleFavoriteApi, updateTravelPreferences } from '@/api'
+import { syncFavoriteAccount } from '@/utils/favorites'
+import { preferencesChanged, preferencesOpen, syncPreferences } from '@/utils/preferences'
+import { notifyTravelChange } from '@/utils/travelStorage'
 
 const route = useRoute()
 const showBackTop = ref(false)
+const preferencesVisible = ref(false)
 
 const isAuthPage = computed(() => {
   return ['/login', '/register', '/forgot-password'].includes(route.path)
@@ -48,13 +59,34 @@ const scrollToTop = () => {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+const openPreferences = () => { preferencesVisible.value = true }
+const closePreferences = () => { preferencesVisible.value = false }
+const syncTravelAccount = () => {
+  void syncFavoriteAccount({ getFavorites, syncFavoritesApi, toggleFavoriteApi })
+  void syncPreferences({ getTravelPreferences, updateTravelPreferences })
+}
+const handleAccountChange = () => {
+  preferencesVisible.value = false
+  notifyTravelChange(preferencesChanged)
+  syncTravelAccount()
+}
+
 onMounted(() => {
   window.addEventListener('scroll', handleScroll, { passive: true })
+  window.addEventListener(preferencesOpen, openPreferences)
+  window.addEventListener('open-ai-assistant', closePreferences)
+  window.addEventListener('auth-changed', handleAccountChange)
+  window.addEventListener('online', syncTravelAccount)
   handleScroll()
+  syncTravelAccount()
 })
 
 onUnmounted(() => {
   window.removeEventListener('scroll', handleScroll)
+  window.removeEventListener(preferencesOpen, openPreferences)
+  window.removeEventListener('open-ai-assistant', closePreferences)
+  window.removeEventListener('auth-changed', handleAccountChange)
+  window.removeEventListener('online', syncTravelAccount)
 })
 </script>
 
@@ -85,7 +117,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 960;
+  z-index: var(--z-back-top, 960);
   transition: transform 0.2s ease, background-color 0.2s ease, color 0.2s ease;
 }
 
@@ -107,10 +139,10 @@ onUnmounted(() => {
   transform: translateY(10px);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 680px) {
   .global-back-top {
-    right: 18px;
-    bottom: 88px;
+    right: 16px;
+    bottom: 78px;
     width: 40px;
     height: 40px;
   }

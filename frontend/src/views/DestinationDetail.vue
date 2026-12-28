@@ -12,7 +12,7 @@
 
     <!-- 详情内容 -->
     <div v-else-if="destination" class="detail-container">
-      <!-- Hero -->
+      <!-- 顶部头图区域 -->
       <section class="hero-section">
         <img :src="destination.image" :alt="destination.name" class="hero-bg" @error="handleImageError" />
         <div class="hero-scrim"></div>
@@ -246,25 +246,11 @@
                 />
               </div>
 
-              <div v-if="relatedDestinations.length > 0" class="sidebar-card">
-                <h3 class="side-list-title">更多热门目的地</h3>
-                <div
-                  v-for="related in relatedDestinations"
-                  :key="related.id"
-                  class="related-item"
-                  @click="router.push(`/destination/${related.id}`)"
-                >
-                  <img :src="related.image" :alt="related.name" @error="handleImageError" />
-                  <div class="related-info">
-                    <h4>{{ related.name }}</h4>
-                    <span>¥{{ related.price }}起</span>
-                  </div>
-                </div>
-              </div>
             </aside>
           </div>
         </div>
       </section>
+      <SimilarInspiration :key="destinationId" :id="destinationId" target-type="destination" />
     </div>
 
     <!-- 错误 / 不存在态 -->
@@ -280,12 +266,14 @@
 </template>
 
 <script setup>
+/** 目的地详情组合旅行指南、在售线路、咨询和相似目的地。无 Props 或 Emits，路由 ID 决定当前目的地。 */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import InquiryForm from '@/components/InquiryForm.vue'
 import TrendChart from '@/components/TrendChart.vue'
+import SimilarInspiration from '@/components/SimilarInspiration.vue'
 import { inquirySourceId } from '@/router/inquiryReturn'
-import { destinationApi, tourApi } from '@/api'
+import { destinationApi, reportRecommendationEvent, tourApi } from '@/api'
 import { Button, Icon } from '@/components/ui'
 import { Message } from '@/utils/message'
 import { handleImageError } from '@/utils/media'
@@ -307,12 +295,11 @@ const tabs = [
   { name: 'tips', label: '专属避坑贴士' }
 ]
 
-const destinationId = computed(() => parseInt(route.params.id, 10))
+const destinationId = computed(() => route.name === 'DestinationDetail' ? inquirySourceId(route.params.id) : null)
 const destinationInquiryId = computed(() => inquirySourceId(route.params.id))
 
 const destination = ref(null)
 const relatedTours = ref([])
-const relatedDestinations = ref([])
 const favVersion = ref(0)
 
 const guide = computed(() => getDestinationGuide(destination.value?.name, destination.value || {}))
@@ -347,69 +334,68 @@ const handleToggleFavorite = () => {
   Message.success(added ? `已将「${destination.value.name}」加入心愿收藏` : `已取消收藏「${destination.value.name}」`)
 }
 
-const fetchDestinationTours = async () => {
-  if (!destinationId.value) return
+let detailRequest
+
+const fetchDestinationTours = async (id, signal) => {
   loadingTours.value = true
   try {
-    const data = await tourApi.getTours({ destinationId: destinationId.value, page: 1, size: 6 }, { silent: true })
+    const data = await tourApi.getTours({ destinationId: id, page: 1, size: 6 }, { silent: true, signal })
+    if (signal.aborted) return
     const { list } = extractListAndTotal(data)
     relatedTours.value = list.map(normalizeTour)
-  } catch (error) {
-    console.error('获取目的地关联线路失败:', error)
-    relatedTours.value = []
-  } finally {
-    loadingTours.value = false
-  }
-}
-
-const fetchRelatedDestinations = async () => {
-  try {
-    let data
-    try {
-      data = await destinationApi.getHotDestinations(4, { silent: true })
-    } catch {
-      data = await destinationApi.getDestinations({ page: 1, size: 4 }, { silent: true })
-    }
-    const { list } = extractListAndTotal(data)
-    relatedDestinations.value = list
-      .map(normalizeDestination)
-      .filter(d => d.id !== destinationId.value)
-      .slice(0, 3)
   } catch {
-    relatedDestinations.value = []
+    if (!signal.aborted) relatedTours.value = []
+  } finally {
+    if (!signal.aborted) loadingTours.value = false
   }
 }
 
 const fetchDestinationDetail = async () => {
-  if (!destinationId.value) return
+  detailRequest?.abort()
+  const id = destinationId.value
+  if (!id) {
+    destination.value = null
+    loading.value = false
+    return
+  }
+  const controller = new AbortController()
+  detailRequest = controller
+  const { signal } = controller
   loading.value = true
+  loadingTours.value = false
+  relatedTours.value = []
   errorMessage.value = ''
   try {
-    const data = await destinationApi.getDestinationDetail(destinationId.value, { silent: true })
-    destination.value = data ? normalizeDestination(data) : null
-    if (destination.value) {
-      await Promise.all([fetchDestinationTours(), fetchRelatedDestinations()])
-    }
+    const data = await destinationApi.getDestinationDetail(id, { silent: true, signal })
+    if (signal.aborted) return
+    destination.value = data?.id != null ? normalizeDestination(data) : null
+    // 线路列表独立展示加载态，不挡住目的地正文或相似画册。
+    if (destination.value) void fetchDestinationTours(id, signal)
   } catch (error) {
-    console.error('获取目的地详情失败:', error)
+    if (signal.aborted) return
     errorMessage.value = error?.message || '加载目的地详情失败'
     destination.value = null
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
-watch(() => route.params.id, () => {
-  fetchDestinationDetail()
-})
+// 同组件跳转时重置标签页和请求，旧目的地不能覆盖新内容。
+watch(destinationId, id => {
+  activeTab.value = 'itinerary'
+  if (id) void reportRecommendationEvent({
+    targetType: 'destination', targetId: id, actionType: 'view', sourceScene: 'destination_detail'
+  })
+  void fetchDestinationDetail()
+}, { immediate: true })
 
 onMounted(() => {
-  fetchDestinationDetail()
   window.addEventListener('favorites-changed', syncFavorites)
   window.addEventListener('auth-changed', syncFavorites)
 })
 
 onUnmounted(() => {
+  detailRequest?.abort()
   window.removeEventListener('favorites-changed', syncFavorites)
   window.removeEventListener('auth-changed', syncFavorites)
 })
@@ -427,7 +413,7 @@ onUnmounted(() => {
 .w-70 { width: 70%; }
 .w-90 { width: 90%; }
 
-/* Hero */
+/* 顶部头图区域 */
 .hero-section {
   position: relative;
   height: 440px;

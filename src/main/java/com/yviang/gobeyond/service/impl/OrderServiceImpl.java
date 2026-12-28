@@ -28,15 +28,18 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 订单服务实现类
+ * 订单领域服务实现类。
  *
- * 订单状态枚举：
- * 0 - 待付款
- * 1 - 已付款
- * 2 - 已确认
- * 3 - 已完成
- * 4 - 已取消
- * 5 - 已退款
+ * <p><b>安全与并发语义</b>：</p>
+ * <ul>
+ *   <li>全部读写接口强制校验登录态与订单归属（防 IDOR 越权访问）；</li>
+ *   <li>下单金额完全由服务端按在售线路实时单价重算（儿童半价），严禁信任前端传入金额；</li>
+ *   <li>支付与取消通过数据库条件更新（乐观状态机原子流转）防止并发重复支付或重复取消。</li>
+ * </ul>
+ *
+ * <p><b>订单状态机枚举</b>：
+ * {@code 0-待付款} -> {@code 1-已付款} -> {@code 2-已确认} -> {@code 3-已完成}；
+ * {@code 0/1} 允许流转为 {@code 4-已取消}；{@code 5-已退款}。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -65,6 +68,20 @@ public class OrderServiceImpl implements OrderService {
     private final OrderMapper orderMapper;
     private final TourMapper tourMapper;
 
+    /**
+     * 创建新订单并在事务内递增线路预订计数。
+     *
+     * <p>严格校验线路上架状态、出发日期不早于当天及人数/联系方式边界，所有金额字段由服务端按
+     * {@code 成人单价 * 成人数 + 成人单价 * 0.5 * 儿童数} 重新核算后落库。</p>
+     *
+     * @param request 下单请求体
+     * @param userId  当前登录用户ID（来源于 {@code UserContext}）
+     * @return 持久化后的完整订单快照
+     * @throws UnauthorizedException 未登录时抛出
+     * @throws BadRequestException   请求参数、出发日期、人数或线路状态不合法时抛出
+     * @throws NotFoundException     目标线路不存在时抛出
+     * @throws WriteRejectedException 订单插入失败时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Order createOrder(OrderCreateRequest request, Long userId) {
@@ -145,6 +162,14 @@ public class OrderServiceImpl implements OrderService {
         return persisted != null ? persisted : order;
     }
 
+    /**
+     * 查询当前用户的订单列表（支持可选按订单状态过滤）。
+     *
+     * @param userId 当前登录用户ID
+     * @param status 可选订单状态码（为 {@code null} 时返回全部状态）
+     * @return 订单列表（按创建时间倒序）
+     * @throws UnauthorizedException 未登录时抛出
+     */
     @Override
     public List<Order> getOrdersByUserId(Long userId, Integer status) {
         if (userId == null) {
@@ -156,6 +181,16 @@ public class OrderServiceImpl implements OrderService {
         return orderMapper.selectByUserId(userId);
     }
 
+    /**
+     * 查询单条订单详情并校验归属权（防越权读取他人订单）。
+     *
+     * @param orderId 订单ID
+     * @param userId  当前登录用户ID
+     * @return 订单详情
+     * @throws UnauthorizedException 未登录时抛出
+     * @throws NotFoundException     订单不存在时抛出
+     * @throws ForbiddenException    订单不属于当前用户时抛出
+     */
     @Override
     public Order getOrderDetailForUser(Long orderId, Long userId) {
         if (userId == null) {
@@ -171,6 +206,22 @@ public class OrderServiceImpl implements OrderService {
         return order;
     }
 
+    /**
+     * 原子支付待付款订单（状态机：{@code 0-待付款 -> 1-已付款}）。
+     *
+     * <p>采用 SQL 条件更新 {@code WHERE id = ? AND user_id = ? AND status = 0} 实现乐观锁，
+     * 若并发请求已先行支付，影响行数为 0 时抛出 {@link ConflictException}。</p>
+     *
+     * @param orderId   订单ID
+     * @param userId    当前登录用户ID
+     * @param payMethod 支付方式（缺省默认 {@code alipay}，白名单 {@code alipay/wechat/card/mock}）
+     * @return 支付完成后的最新订单快照
+     * @throws UnauthorizedException 未登录时抛出
+     * @throws NotFoundException     订单不存在时抛出
+     * @throws ForbiddenException    无权操作他人订单时抛出
+     * @throws BadRequestException   支付方式不在白名单时抛出
+     * @throws ConflictException     当前状态不允许支付或并发状态已变更时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Order payOrder(Long orderId, Long userId, String payMethod) {
@@ -200,6 +251,7 @@ public class OrderServiceImpl implements OrderService {
 
         LocalDateTime payTime = LocalDateTime.now();
         String tradeNo = generateOrderNo("PAY");
+        // 数据库层 CAS 原子流转，防止并发双击产生重复支付
         int updated = orderMapper.payOrderAtomically(orderId, userId, payTime, normalizedMethod, tradeNo);
         if (updated <= 0) {
             throw new ConflictException("订单状态已变更，无法重复支付");
@@ -207,6 +259,20 @@ public class OrderServiceImpl implements OrderService {
         return orderMapper.selectById(orderId);
     }
 
+    /**
+     * 原子取消订单（状态机：{@code 0-待付款 / 1-已付款 -> 4-已取消}）。
+     *
+     * <p>通过 SQL 条件更新 {@code WHERE id = ? AND user_id = ? AND status IN (0, 1)} 保证状态机幂等与并发安全。</p>
+     *
+     * @param orderId      订单ID
+     * @param userId       当前登录用户ID
+     * @param cancelReason 可选取消原因（超长自动截断至 500 字符）
+     * @return 取消后的最新订单快照
+     * @throws UnauthorizedException 未登录时抛出
+     * @throws NotFoundException     订单不存在时抛出
+     * @throws ForbiddenException    无权操作他人订单时抛出
+     * @throws ConflictException     当前状态不允许取消或并发冲突时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Order cancelOrder(Long orderId, Long userId, String cancelReason) {
@@ -233,6 +299,7 @@ public class OrderServiceImpl implements OrderService {
             reason = reason.substring(0, MAX_REMARK_LENGTH);
         }
 
+        // 数据库层原子状态检查更新，防止已完成或已取消订单被重复取消
         int updated = orderMapper.cancelOrderAtomically(orderId, userId, LocalDateTime.now(), reason);
         if (updated <= 0) {
             throw new ConflictException("订单状态已变更，取消失败");
@@ -240,6 +307,9 @@ public class OrderServiceImpl implements OrderService {
         return orderMapper.selectById(orderId);
     }
 
+    /**
+     * 解析并校验 ISO-8601 出发日期（格式 {@code YYYY-MM-DD} 且不得早于当天）。
+     */
     private LocalDate parseAndValidateDepartureDate(String rawDate) {
         String dateText = trimToNull(rawDate);
         if (dateText == null) {
@@ -316,6 +386,9 @@ public class OrderServiceImpl implements OrderService {
         return remark;
     }
 
+    /**
+     * 基于毫秒时间戳与 32 位安全随机数生成唯一业务流水号（前缀 + 17位时间 + 8位十六进制）。
+     */
     private String generateOrderNo(String prefix) {
         byte[] randomBytes = new byte[4];
         SECURE_RANDOM.nextBytes(randomBytes);

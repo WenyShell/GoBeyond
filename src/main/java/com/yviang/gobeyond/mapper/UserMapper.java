@@ -76,4 +76,13 @@ User findById(Long id);
      * 检查手机号是否存在
      */
     int countByPhone(String phone);
+
+    /**
+     * 显式更新用户旅行偏好 JSON 字段（允许传入 {@code null} 以清空偏好）。
+     *
+     * @param id          用户ID
+     * @param preferences 偏好 JSON 字符串，或 {@code null} 表示清空
+     * @return 受影响行数
+     */
+    int updatePreferences(@Param("id") Long id, @Param("preferences") String preferences);
 }

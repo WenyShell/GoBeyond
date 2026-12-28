@@ -229,6 +229,7 @@ const handleLogin = async () => {
       localStorage.setItem('isLoggedIn', 'true')
       localStorage.setItem('username', response.username)
       localStorage.setItem('token', response.token)
+      // App 订阅登录事件，按当前账号合并游客收藏并同步旅行偏好。
       window.dispatchEvent(new Event('auth-changed'))
 
       if (loginForm.remember) {

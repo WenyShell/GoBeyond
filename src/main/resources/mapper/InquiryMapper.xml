@@ -103,4 +103,11 @@
         UPDATE inquiry SET status = 3, update_time = NOW() WHERE id = #{id}
     </delete>
 
+    <select id="selectUserInquiriesForRecommendation" resultMap="InquiryResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM inquiry
+        WHERE user_id IS NOT NULL
+        ORDER BY create_time DESC, id DESC
+    </select>
+
 </mapper>

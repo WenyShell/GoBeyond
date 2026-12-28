@@ -180,4 +180,11 @@
         DELETE FROM orders WHERE id = #{id}
     </delete>
 
+    <select id="selectValidOrdersForRecommendation" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM orders
+        WHERE status IN (1, 2, 3)
+        ORDER BY create_time DESC, id DESC
+    </select>
+
 </mapper>

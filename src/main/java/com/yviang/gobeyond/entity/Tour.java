@@ -1,5 +1,6 @@
 package com.yviang.gobeyond.entity;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -106,4 +107,12 @@ public class Tour {
 
     /** 关联标签列表（非数据库字段，查询装配） */
     private List<Tag> tags;
+
+    /** 个性化推荐理由（非数据库字段，推荐引擎排序时按需装配） */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String recommendReason;
+
+    /** 推荐命中标签（非数据库字段，推荐引擎排序时按需装配） */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<String> matchTags;
 }
