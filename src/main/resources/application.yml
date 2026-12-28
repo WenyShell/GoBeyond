@@ -38,7 +38,7 @@ gobeyond:
     provider: deepseek
     base-url: https://api.deepseek.com
     api-key: ${GOBEYOND_AI_API_KEY:}
-    model: deepseek-chat
+    model: deepseek-flash
     temperature: 0.7
     max-tokens: 2048
   security:

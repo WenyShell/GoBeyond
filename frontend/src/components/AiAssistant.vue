@@ -558,7 +558,7 @@
 
             <label class="cfg-field">
               <span>Model 名称</span>
-              <input v-model="configForm.model" type="text" placeholder="例如 deepseek-chat / qwen-plus" />
+              <input v-model="configForm.model" type="text" placeholder="例如 deepseek-flash / qwen-plus" />
             </label>
 
             <div class="cfg-row-2">
@@ -807,7 +807,7 @@ const starterPrompts = [
 ]
 
 const PROVIDER_PRESETS = [
-  { key: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
+  { key: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash' },
   { key: 'qwen', label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode', model: 'qwen-plus' },
   { key: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com', model: 'gpt-4o-mini' },
   { key: 'zhipu', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
@@ -1021,9 +1021,9 @@ const handleTestConfig = async () => {
   const started = Date.now()
   try {
     const res = await aiApi.testConfig(buildConfigPayload())
-    if (res && typeof res === 'object' && res.ok === false) {
+    if (res?.ok !== true) {
       testResult.ok = false
-      testResult.text = '连通性测试未通过，请核对 Base URL、API Key 与 Model。'
+      testResult.text = res?.message || '连通性测试未通过，请核对 Base URL、API Key 与 Model。'
       return
     }
     const latency = res?.latencyMs ?? res?.elapsedMs ?? (Date.now() - started)

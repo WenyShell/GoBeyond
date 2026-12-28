@@ -11,6 +11,7 @@ import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import okio.Buffer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -58,6 +59,8 @@ class AiProviderBoundaryTest {
         assertEquals(FIXTURE_BASE_URL + "/chat/completions", AiEndpoint.parse(FIXTURE_BASE_URL).completionsUrl().toString());
         assertEquals("https://dashscope.aliyuncs.com/compatible-mode/v1",
                 AiEndpoint.parse("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions/").baseUrl());
+        assertEquals("https://api.deepseek.com/chat/completions",
+                AiEndpoint.parse("https://api.deepseek.com").completionsUrl().toString());
     }
 
     @Test
@@ -94,6 +97,8 @@ class AiProviderBoundaryTest {
         InetAddress publicAddress = InetAddress.getByAddress(new byte[]{8, 8, 4, 4});
         InetAddress privateAddress = InetAddress.getByAddress(new byte[]{10, 0, 0, 1});
         when(resolver.lookup("provider.example")).thenReturn(List.of(publicAddress), List.of(publicAddress, privateAddress));
+        InetAddress benchmarkAddress = InetAddress.getByName("2001:2::43");
+        when(resolver.lookup("api.deepseek.com")).thenReturn(List.of(publicAddress, benchmarkAddress));
 
         OkHttpClient client = AiProviderHttpClient.guardedClient(resolver);
         assertEquals(Proxy.NO_PROXY, client.proxy());
@@ -101,6 +106,7 @@ class AiProviderBoundaryTest {
         assertFalse(client.followSslRedirects());
         assertEquals(List.of(publicAddress), client.dns().lookup("provider.example"));
         assertThrows(UnknownHostException.class, () -> client.dns().lookup("provider.example"));
+        assertThrows(UnknownHostException.class, () -> client.dns().lookup("api.deepseek.com"));
         verify(resolver, times(2)).lookup("provider.example");
     }
 
@@ -126,11 +132,50 @@ class AiProviderBoundaryTest {
         when(calls.newCall(any())).thenAnswer(invocation -> responseCall(invocation.getArgument(0), 307));
         OpenAiChatModel model = modelWith(calls);
 
-        assertSanitized(assertThrows(OpenAIIoException.class, () -> model.call(new Prompt("Unit test"))));
+        OpenAIIoException failure = assertThrows(OpenAIIoException.class, () -> model.call(new Prompt("Unit test")));
+        assertSanitized(failure);
+        assertEquals("AI 服务返回 HTTP 307", AiProviderHttpClient.probeFailureMessage(failure));
         CompletionException streamFailure = assertThrows(CompletionException.class,
                 () -> model.stream(new Prompt("Unit test")).blockLast(TIMEOUT));
         assertSanitized(assertInstanceOf(OpenAIIoException.class, streamFailure.getCause()));
         verify(calls, times(2)).newCall(any());
+    }
+
+    @Test
+    void officialDeepSeekFlashUsesNonThinkingModeWithinTheShortOutputBudget() throws Exception {
+        Call.Factory calls = mock(Call.Factory.class);
+        when(calls.newCall(any())).thenAnswer(invocation -> {
+            Request request = invocation.getArgument(0);
+            assertEquals("https://api.deepseek.com/chat/completions", request.url().toString());
+            Buffer body = new Buffer();
+            request.body().writeTo(body);
+            var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body.readUtf8());
+            assertEquals("deepseek-flash", json.path("model").asText());
+            assertEquals(16, json.path("max_tokens").asInt());
+            assertEquals("disabled", json.path("thinking").path("type").asText());
+            return responseCall(request, 200);
+        });
+        EffectiveAiConfig config = EffectiveAiConfig.builder()
+                .baseUrl("https://api.deepseek.com").apiKey(FIXTURE_KEY).model("deepseek-flash").maxTokens(16).build();
+        DynamicChatClientFactory.ModelKey key = DynamicChatClientFactory.ModelKey.from(config);
+        OpenAiChatModel model = DynamicChatClientFactory.buildChatModel(key, TIMEOUT,
+                new AiProviderHttpClient(key.endpoint().requestUrl(key.model()), calls));
+
+        assertEquals("OK", model.call(new Prompt("Reply OK")).getResult().getOutput().getText());
+    }
+
+    @Test
+    void distinguishesDnsFailureWithoutExposingResolverDetails() throws Exception {
+        Call.Factory calls = mock(Call.Factory.class);
+        Call call = mock(Call.class);
+        when(calls.newCall(any())).thenReturn(call);
+        when(call.execute()).thenThrow(new UnknownHostException(FIXTURE_KEY));
+        OpenAiChatModel model = modelWith(calls);
+
+        OpenAIIoException failure = assertThrows(OpenAIIoException.class, () -> model.call(new Prompt("Unit test")));
+        assertSanitized(failure);
+        assertEquals("无法获得 AI 服务的公网地址，请检查 DNS 或代理设置",
+                AiProviderHttpClient.probeFailureMessage(failure));
     }
 
     private static void assertSanitized(Exception failure) {

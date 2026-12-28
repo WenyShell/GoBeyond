@@ -15,6 +15,8 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "gobeyond.ai")
 public class AiProperties {
 
+    static final String DEEPSEEK_DEFAULT_MODEL = "deepseek-flash";
+
     /** 默认模型服务商标识 */
     private String provider = "deepseek";
 
@@ -25,7 +27,7 @@ public class AiProperties {
     private String apiKey = "";
 
     /** 默认对话模型名称 */
-    private String model = "deepseek-chat";
+    private String model = DEEPSEEK_DEFAULT_MODEL;
 
     /** 默认采样温度（控制回复多样性） */
     private Double temperature = 0.7;

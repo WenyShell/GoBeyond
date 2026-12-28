@@ -7,7 +7,6 @@ import com.openai.client.OpenAIClientImpl;
 import com.openai.core.ClientOptions;
 import com.openai.core.LogLevel;
 import com.openai.core.http.HttpClient;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -16,6 +15,7 @@ import org.springframework.stereotype.Component;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -31,7 +31,6 @@ import java.util.Set;
  *   <li>本组件完全线程安全，日志输出严禁打印明文 {@code apiKey}。</li>
  * </ul>
  */
-@Slf4j
 @Component
 public class DynamicChatClientFactory {
 
@@ -135,10 +134,11 @@ public class DynamicChatClientFactory {
         if (key.maxTokens() != null && key.maxTokens() > 0) {
             optionsBuilder.maxTokens(key.maxTokens());
         }
+        if (key.endpoint().isOfficialDeepSeekChat() && AiProperties.DEEPSEEK_DEFAULT_MODEL.equals(key.model())) {
+            // Flash defaults to thinking mode, which can consume the entire connectivity probe budget.
+            optionsBuilder.extraBody(Map.of("thinking", Map.of("type", "disabled")));
+        }
 
-        // 日志仅记录非敏感元信息（baseUrl/model），绝不输出 apiKey
-        log.info("Building Spring AI OpenAiChatModel: baseUrl={}, model={}",
-                key.endpoint().baseUrl(), key.model());
         return OpenAiChatModel.builder()
                 .options(optionsBuilder.build())
                 .openAiClient(client)

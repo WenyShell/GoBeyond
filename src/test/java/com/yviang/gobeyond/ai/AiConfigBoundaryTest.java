@@ -102,18 +102,22 @@ class AiConfigBoundaryTest {
         when(model.getOptions()).thenReturn(OpenAiChatOptions.builder().model("unit-model").build());
         when(model.call(any(Prompt.class)))
                 .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(NEW_KEY)))))
+                .thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(" ")))))
                 .thenThrow(new IllegalStateException(NEW_KEY));
         when(factory.createEphemeralChatModel(any(), any())).thenReturn(model);
         AiConfigUpdateRequest request = change(NEW_BASE, NEW_KEY);
 
         assertEquals("连接成功", service.testConnection(request).getMessage());
+        AiConfigTestResponse empty = service.testConnection(request);
+        assertFalse(empty.isOk());
+        assertEquals("AI 服务已响应，但未生成可用的文本", empty.getMessage());
         AiConfigTestResponse failure = service.testConnection(request);
         assertFalse(failure.isOk());
         assertFalse(failure.toString().contains(NEW_KEY));
         assertFalse(output.getAll().contains(NEW_KEY));
 
         ArgumentCaptor<EffectiveAiConfig> sent = ArgumentCaptor.forClass(EffectiveAiConfig.class);
-        verify(factory, times(2)).createEphemeralChatModel(sent.capture(), any());
+        verify(factory, times(3)).createEphemeralChatModel(sent.capture(), any());
         assertTrue(sent.getAllValues().stream().allMatch(probe -> NEW_BASE.equals(probe.getBaseUrl())
                 && NEW_KEY.equals(probe.getApiKey())));
         verify(mapper, never()).upsert(any());

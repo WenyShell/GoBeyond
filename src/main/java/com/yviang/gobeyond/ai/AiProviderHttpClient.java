@@ -22,9 +22,12 @@ import okio.BufferedSink;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.Proxy;
+import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import javax.net.ssl.SSLException;
 
 /** OpenAI SDK adapter that shares the same outbound policy for both client methods. */
 final class AiProviderHttpClient implements HttpClient {
@@ -57,7 +60,11 @@ final class AiProviderHttpClient implements HttpClient {
         HttpRequestBody body = request.body();
         try {
             return readResponse(newCall(request, body).execute());
-        } catch (IOException | RuntimeException ex) {
+        } catch (IOException ex) {
+            throw failedRequest(ex);
+        } catch (OpenAIIoException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
             throw failedRequest();
         } finally {
             closeBody(body);
@@ -79,7 +86,7 @@ final class AiProviderHttpClient implements HttpClient {
                 @Override
                 public void onFailure(Call failedCall, IOException ex) {
                     closeBody(body);
-                    result.completeExceptionally(failedRequest());
+                    result.completeExceptionally(failedRequest(ex));
                 }
 
                 @Override
@@ -92,7 +99,7 @@ final class AiProviderHttpClient implements HttpClient {
                         }
                     } catch (RuntimeException ex) {
                         closeResponse(response);
-                        result.completeExceptionally(failedRequest());
+                        result.completeExceptionally(ex instanceof OpenAIIoException ? ex : failedRequest());
                     }
                 }
             });
@@ -146,7 +153,11 @@ final class AiProviderHttpClient implements HttpClient {
 
     private static HttpResponse readResponse(Response response) {
         ResponseBody body = response.body();
-        if (!response.isSuccessful() || body == null) {
+        if (!response.isSuccessful()) {
+            closeResponse(response);
+            throw failedRequest("AI 服务返回 HTTP " + response.code());
+        }
+        if (body == null) {
             closeResponse(response);
             throw failedRequest();
         }
@@ -182,6 +193,36 @@ final class AiProviderHttpClient implements HttpClient {
 
     private static OpenAIIoException failedRequest() {
         return new OpenAIIoException("AI 服务请求失败");
+    }
+
+    private static OpenAIIoException failedRequest(IOException exception) {
+        if (exception instanceof UnknownHostException) {
+            return failedRequest("无法获得 AI 服务的公网地址，请检查 DNS 或代理设置");
+        }
+        if (exception instanceof InterruptedIOException) {
+            return failedRequest("AI 服务请求超时");
+        }
+        if (exception instanceof SSLException) {
+            return failedRequest("AI 服务 HTTPS 握手失败");
+        }
+        return failedRequest("未收到 AI 服务的 HTTP 响应，请检查网络");
+    }
+
+    private static OpenAIIoException failedRequest(String message) {
+        return new OpenAIIoException("AI 服务请求失败", new ProbeFailure(message));
+    }
+
+    static String probeFailureMessage(Exception exception) {
+        if (exception instanceof OpenAIIoException && exception.getCause() instanceof ProbeFailure failure) {
+            return failure.getMessage();
+        }
+        return "连接失败，请检查地址、凭证与模型配置";
+    }
+
+    private static final class ProbeFailure extends RuntimeException {
+        private ProbeFailure(String message) {
+            super(message);
+        }
     }
 
     @Override

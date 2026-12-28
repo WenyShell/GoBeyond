@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.util.List;
@@ -23,7 +24,7 @@ import java.util.List;
  * <ul>
  *   <li>读取优先级：优先读取数据库 {@code config_key='default'} 覆盖记录，读库失败或无记录时降级回退 {@link AiProperties}；</li>
  *   <li>密钥脱敏：对外统一通过 {@link AiConfigResponse} 暴露掩码（{@link #maskApiKey(String)}），绝不返回明文 API Key；</li>
- *   <li>异常清洗：连通性测试失败时仅返回固定提示文案，绝不回显底层异常中可能携带的明文 Key；</li>
+ *   <li>异常清洗：连通性测试失败时仅返回固定提示或 HTTP 状态码，不回显底层异常详情；</li>
  *   <li>热更新联动：每次更新或重置持久化后立即触发 {@link DynamicChatClientFactory#invalidateCache()} 清理旧模型缓存。</li>
  * </ul>
  *
@@ -46,7 +47,7 @@ public class AiConfigService {
 
     /** 内置主流 OpenAI 兼容服务商预设列表 */
     private static final List<AiModelPreset> BUILTIN_PRESETS = List.of(
-            new AiModelPreset("DeepSeek", "deepseek", "https://api.deepseek.com", "deepseek-chat"),
+            new AiModelPreset("DeepSeek", "deepseek", "https://api.deepseek.com", AiProperties.DEEPSEEK_DEFAULT_MODEL),
             new AiModelPreset("通义千问 DashScope", "dashscope", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
             new AiModelPreset("OpenAI", "openai", "https://api.openai.com/v1", "gpt-4o-mini"),
             new AiModelPreset("智谱 GLM", "zhipu", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"),
@@ -105,7 +106,7 @@ public class AiConfigService {
                 .provider(firstNonBlank(aiProperties.getProvider(), "deepseek"))
                 .baseUrl(DynamicChatClientFactory.normalizeBaseUrl(baseUrl))
                 .apiKey(key)
-                .model(firstNonBlank(aiProperties.getModel(), "deepseek-chat"))
+                .model(firstNonBlank(aiProperties.getModel(), AiProperties.DEEPSEEK_DEFAULT_MODEL))
                 .temperature(defaultTemperature())
                 .maxTokens(defaultMaxTokens())
                 .source(SOURCE_DEFAULT)
@@ -247,18 +248,21 @@ public class AiConfigService {
         String safeModel = current.redactApiKey(probeConfig.redactApiKey(probeConfig.getModel()));
         try {
             OpenAiChatModel chatModel = dynamicChatClientFactory.createEphemeralChatModel(probeConfig, Duration.ofSeconds(15));
-            ChatClient.builder(chatModel).build()
+            String content = ChatClient.builder(chatModel).build()
                     .prompt()
                     .user("Reply OK")
                     .call()
                     .content();
             long latencyMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+            if (!StringUtils.hasText(content)) {
+                return testResponse(false, latencyMs, safeModel, "AI 服务已响应，但未生成可用的文本");
+            }
             return testResponse(true, latencyMs, safeModel, "连接成功");
         } catch (Exception ex) {
             long latencyMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
-            // 仅记录固定文案，避免底层 HTTP 客户端异常将地址或明文 API Key 写入日志
-            log.warn("AI 配置连通性测试失败");
-            return testResponse(false, latencyMs, safeModel, "连接失败，请检查地址、凭证与模型配置");
+            String message = AiProviderHttpClient.probeFailureMessage(ex);
+            log.warn("AI 配置连通性测试失败：{}", message);
+            return testResponse(false, latencyMs, safeModel, message);
         }
     }
 

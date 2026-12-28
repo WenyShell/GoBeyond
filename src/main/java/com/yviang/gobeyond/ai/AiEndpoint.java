@@ -56,6 +56,13 @@ record AiEndpoint(String baseUrl, HttpUrl completionsUrl) {
                 && (host.endsWith(".openai.azure.com") || host.endsWith(".cognitiveservices.azure.com"));
     }
 
+    boolean isOfficialDeepSeekChat() {
+        return completionsUrl.isHttps() && completionsUrl.port() == 443
+                && completionsUrl.host().equals("api.deepseek.com")
+                && (completionsUrl.encodedPath().equals("/chat/completions")
+                    || completionsUrl.encodedPath().equals("/v1/chat/completions"));
+    }
+
     HttpUrl requestUrl(String model) {
         if (!usesAzureLegacyRouting()) {
             return completionsUrl;
