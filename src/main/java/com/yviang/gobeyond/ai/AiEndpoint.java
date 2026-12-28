@@ -23,7 +23,10 @@ record AiEndpoint(String baseUrl, HttpUrl completionsUrl) {
         } catch (IllegalArgumentException ex) {
             throw invalidUrl();
         }
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+        boolean allowLocalMock = AiEndpointPolicy.allowsLocalMockEndpoints();
+        boolean https = "https".equalsIgnoreCase(uri.getScheme());
+        if ((!https && !(allowLocalMock && "http".equalsIgnoreCase(uri.getScheme())))
+                || uri.getHost() == null
                 || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
                 || uri.getPort() == 0 || uri.getPort() > 65535 || uri.getRawAuthority().endsWith(":")) {
             throw invalidUrl();
@@ -31,6 +34,10 @@ record AiEndpoint(String baseUrl, HttpUrl completionsUrl) {
 
         HttpUrl url = HttpUrl.parse(normalized);
         if (url == null || (!uri.getRawPath().isEmpty() && !url.encodedPath().equals(uri.getRawPath()))) {
+            throw invalidUrl();
+        }
+        // Plain HTTP stays limited to loopback mock endpoints even under an acceptance profile.
+        if (!https && !isLoopbackHost(url.host())) {
             throw invalidUrl();
         }
         validateHost(url.host());
@@ -67,6 +74,9 @@ record AiEndpoint(String baseUrl, HttpUrl completionsUrl) {
         if (name.endsWith(".")) {
             name = name.substring(0, name.length() - 1);
         }
+        if (AiEndpointPolicy.allowsLocalMockEndpoints() && isLoopbackName(name)) {
+            return;
+        }
         if (!name.contains(".") || name.endsWith(".localhost") || name.endsWith(".local")
                 || name.endsWith(".internal") || name.endsWith(".home.arpa") || name.equals("home.arpa")) {
             throw invalidUrl();
@@ -77,8 +87,11 @@ record AiEndpoint(String baseUrl, HttpUrl completionsUrl) {
         try {
             if (host.contains(":")) {
                 // HttpUrl has already parsed and canonicalized this IPv6 literal.
-                if (!host.contains("%") && isPublicAddress(InetAddress.getByName(host))) {
-                    return;
+                if (!host.contains("%")) {
+                    InetAddress address = InetAddress.getByName(host);
+                    if (isPublicAddress(address) || isAllowedLoopback(address)) {
+                        return;
+                    }
                 }
             } else if (host.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}")) {
                 byte[] bytes = new byte[4];
@@ -90,7 +103,8 @@ record AiEndpoint(String baseUrl, HttpUrl completionsUrl) {
                     }
                     bytes[i] = (byte) octet;
                 }
-                if (isPublicAddress(InetAddress.getByAddress(bytes))) {
+                InetAddress address = InetAddress.getByAddress(bytes);
+                if (isPublicAddress(address) || isAllowedLoopback(address)) {
                     return;
                 }
             }
@@ -100,9 +114,49 @@ record AiEndpoint(String baseUrl, HttpUrl completionsUrl) {
         throw invalidUrl();
     }
 
+    /** 回环主机名（仅在专用验收 profile 下放行）。 */
+    private static boolean isLoopbackName(String name) {
+        return name.equals("localhost") || name.endsWith(".localhost");
+    }
+
+    /** 字面量主机是否为回环地址，且当前 profile 允许本地 mock 端点。 */
+    private static boolean isLoopbackHost(String host) {
+        if (host.contains(":") || host.matches("[0-9.]+")) {
+            try {
+                if (host.contains(":")) {
+                    return !host.contains("%") && InetAddress.getByName(host).isLoopbackAddress();
+                }
+                if (host.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}")) {
+                    String[] octets = host.split("\\.");
+                    byte[] bytes = new byte[4];
+                    for (int i = 0; i < bytes.length; i++) {
+                        int octet = Integer.parseInt(octets[i]);
+                        if (octet > 255 || !Integer.toString(octet).equals(octets[i])) {
+                            return false;
+                        }
+                        bytes[i] = (byte) octet;
+                    }
+                    return InetAddress.getByAddress(bytes).isLoopbackAddress();
+                }
+            } catch (UnknownHostException | NumberFormatException ignored) {
+                return false;
+            }
+            return false;
+        }
+        String name = host.toLowerCase(Locale.ROOT);
+        if (name.endsWith(".")) {
+            name = name.substring(0, name.length() - 1);
+        }
+        return isLoopbackName(name);
+    }
+
+    private static boolean isAllowedLoopback(InetAddress address) {
+        return AiEndpointPolicy.allowsLocalMockEndpoints() && address.isLoopbackAddress();
+    }
+
     static List<InetAddress> resolvePublicAddresses(Dns resolver, String host) throws UnknownHostException {
         List<InetAddress> addresses = List.copyOf(resolver.lookup(host));
-        if (addresses.isEmpty() || addresses.stream().anyMatch(address -> !isPublicAddress(address))) {
+        if (addresses.isEmpty() || addresses.stream().anyMatch(address -> !isPublicAddress(address) && !isAllowedLoopback(address))) {
             throw new UnknownHostException("AI 服务域名必须解析到公网地址");
         }
         // OkHttp connects to this exact result while retaining the original TLS hostname.
