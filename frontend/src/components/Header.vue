@@ -117,6 +117,7 @@
 
 <script setup>
 /** 全站页头提供导航、搜索和账号菜单。无 Props 或 Emits，通过路由和登录事件同步状态。 */
+import { accountStorage } from '@/utils/session'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { Icon } from './ui'
@@ -124,7 +125,6 @@ import BrandLogo from './BrandLogo.vue'
 import { Message } from '@/utils/message'
 import { clearAuthSession, hasActiveSession } from '@/router/inquiryReturn'
 import { readCachedAvatar } from '@/utils/avatar'
-import { readStored } from '@/utils/travelStorage'
 
 const router = useRouter()
 const route = useRoute()
@@ -136,7 +136,7 @@ const isScrolled = ref(false)
 const logoLoadFailed = ref(false)
 
 const isLoggedIn = ref(hasActiveSession())
-const username = ref(readStored('username') || '旅行家')
+const username = ref(accountStorage.getItem('username') || '旅行家')
 const userAvatar = ref('')
 const avatarBroken = ref(false)
 
@@ -155,7 +155,7 @@ const avatarInitial = computed(() => {
 
 const syncAuthState = () => {
   isLoggedIn.value = hasActiveSession()
-  username.value = readStored('username') || '旅行家'
+  username.value = accountStorage.getItem('username') || '旅行家'
   const avatar = isLoggedIn.value ? readCachedAvatar(username.value) : ''
   if (avatar !== userAvatar.value) avatarBroken.value = false
   userAvatar.value = avatar

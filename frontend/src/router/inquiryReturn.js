@@ -1,4 +1,3 @@
-import { browserStorage, notifyTravelChange, readStored } from '../utils/travelStorage.js'
 
 export const inquiryHash = '#inquiry'
 export const bookingHash = '#booking'
@@ -14,27 +13,7 @@ export function inquirySourceId(id) {
     : null
 }
 
-/**
- * 清理本地登录凭证并通知依赖登录状态的页面。
- * @returns {void} 无窗口时只尝试清理凭证。
- */
-export function clearAuthSession() {
-  const storage = browserStorage()
-  try {
-    storage?.removeItem('token')
-    storage?.removeItem('isLoggedIn')
-    storage?.removeItem('username')
-  } catch { /* 浏览器禁用存储时按游客继续。 */ }
-  notifyTravelChange('auth-changed')
-}
-
-/**
- * 判断本地标志和登录令牌是否同时存在。
- * @returns {boolean} 凭证缺失时返回 false。
- */
-export function hasActiveSession() {
-  return readStored('isLoggedIn') === 'true' && Boolean(readStored('token'))
-}
+export { clearAuthSession, hasActiveSession } from '../utils/session.js'
 
 /**
  * 校验咨询登录后的回跳地址与路由。

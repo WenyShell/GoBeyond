@@ -31,9 +31,11 @@
             <button
               type="button"
               :class="['fav-hero-btn', { active: isDestFavorited }]"
+              :aria-label="isDestFavorited ? '取消收藏目的地' : '收藏目的地'"
+              :aria-pressed="isDestFavorited"
               @click="handleToggleFavorite"
             >
-              <Icon name="heart" :size="16" :filled="isDestFavorited" :color="isDestFavorited ? '#f59e0b' : '#ffffff'" />
+              <Icon name="heart" :size="17" :filled="isDestFavorited" />
               <span>{{ isDestFavorited ? '已加入心愿单' : '收藏目的地' }}</span>
             </button>
           </div>
@@ -276,6 +278,7 @@ import { inquirySourceId } from '@/router/inquiryReturn'
 import { destinationApi, reportRecommendationEvent, tourApi } from '@/api'
 import { Button, Icon } from '@/components/ui'
 import { Message } from '@/utils/message'
+import { requestErrorMessage } from '@/utils/requestError'
 import { handleImageError } from '@/utils/media'
 import { extractListAndTotal, normalizeDestination, normalizeTour } from '@/utils/normalize'
 import { getDestinationGuide, MONTHS_LABELS } from '@/data/destinationGuides'
@@ -328,7 +331,7 @@ const syncFavorites = () => {
 }
 
 const handleToggleFavorite = () => {
-  if (!destination.value) return
+  if (destination.value?.id == null) return
   const added = toggleFavorite('destinations', destination.value)
   favVersion.value++
   Message.success(added ? `已将「${destination.value.name}」加入心愿收藏` : `已取消收藏「${destination.value.name}」`)
@@ -373,7 +376,7 @@ const fetchDestinationDetail = async () => {
     if (destination.value) void fetchDestinationTours(id, signal)
   } catch (error) {
     if (signal.aborted) return
-    errorMessage.value = error?.message || '加载目的地详情失败'
+    errorMessage.value = requestErrorMessage(error, '加载目的地详情失败')
     destination.value = null
   } finally {
     if (!signal.aborted) loading.value = false
@@ -474,24 +477,39 @@ onUnmounted(() => {
 .fav-hero-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  padding: 8px 16px;
+  min-height: 44px;
+  padding: 8px 18px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  background: rgba(15, 23, 42, 0.42);
+  border: 1.5px solid rgba(250, 249, 246, 0.85);
+  background: rgba(20, 34, 27, 0.76);
   backdrop-filter: blur(8px);
-  color: #ffffff;
+  color: #faf9f6;
   font-size: 0.86rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
-.fav-hero-btn:hover,
-.fav-hero-btn.active {
-  background: rgba(255, 255, 255, 0.96);
-  color: #0f172a;
-  border-color: #ffffff;
+.fav-hero-btn:hover:not(.active),
+.fav-hero-btn:focus-visible:not(.active) {
+  background: #faf9f6;
+  color: #1b4332;
+  border-color: #faf9f6;
+}
+
+.fav-hero-btn.active,
+.fav-hero-btn.active:hover {
+  background: #1b4332;
+  color: #faf9f6;
+  border-color: #1b4332;
+}
+
+.fav-hero-btn:focus-visible {
+  outline: 3px solid #1b4332;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px #faf9f6;
 }
 
 .destination-name {

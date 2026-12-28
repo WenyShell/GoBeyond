@@ -34,9 +34,11 @@
               <button
                 type="button"
                 :class="['fav-hero-btn', { active: isTourFavorited }]"
+                :aria-label="isTourFavorited ? '取消收藏线路' : '收藏线路'"
+                :aria-pressed="isTourFavorited"
                 @click="handleToggleFavorite"
               >
-                <Icon name="heart" :size="16" :filled="isTourFavorited" :color="isTourFavorited ? '#f59e0b' : '#ffffff'" />
+                <Icon name="heart" :size="17" :filled="isTourFavorited" />
                 <span>{{ isTourFavorited ? '已加入心愿单' : '收藏线路' }}</span>
               </button>
             </div>
@@ -336,6 +338,7 @@ import {
 import { orderApi, reportRecommendationEvent, tourApi } from '@/api'
 import { Button, DatePicker, Icon } from '@/components/ui'
 import { Message } from '@/utils/message'
+import { requestErrorMessage } from '@/utils/requestError'
 import { handleImageError } from '@/utils/media'
 import { addCalendarDays, formatCalendarDate, isSelectableDate } from '@/utils/calendarDate'
 import {
@@ -365,7 +368,7 @@ const syncFavorites = () => {
 }
 
 const handleToggleFavorite = () => {
-  if (!tour.value) return
+  if (tour.value?.id == null) return
   const added = toggleFavorite('tours', tour.value)
   favVersion.value++
   Message.success(added ? `已将「${tour.value.title}」加入心愿收藏` : `已取消收藏「${tour.value.title}」`)
@@ -497,7 +500,7 @@ const submitOrder = async () => {
       redirectToLoginForBooking()
       return
     }
-    bookingError.value = error?.response?.data?.message || error?.message || '提交订单失败，请稍后重试'
+    bookingError.value = requestErrorMessage(error, '提交订单失败，请稍后重试')
   } finally {
     bookingSubmitting.value = false
   }
@@ -517,7 +520,7 @@ const handleImmediatePay = async () => {
       redirectToLoginForBooking()
       return
     }
-    Message.error(error?.response?.data?.message || error?.message || '支付失败，请前往我的订单重试')
+    Message.error(requestErrorMessage(error, '支付失败，请前往我的订单重试'))
   } finally {
     payingNow.value = false
   }
@@ -566,7 +569,7 @@ const fetchTourDetail = async () => {
     if (tour.value && !tour.value.itinerary.length) await fetchItinerary(id, signal)
   } catch (error) {
     if (signal.aborted) return
-    errorMessage.value = error?.message || '加载旅游产品详情失败'
+    errorMessage.value = requestErrorMessage(error, '加载旅游产品详情失败')
     tour.value = null
   } finally {
     if (!signal.aborted) loading.value = false
@@ -656,24 +659,39 @@ onUnmounted(() => {
 .fav-hero-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  padding: 8px 16px;
+  min-height: 44px;
+  padding: 8px 18px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  background: rgba(15, 23, 42, 0.42);
+  border: 1.5px solid rgba(250, 249, 246, 0.85);
+  background: rgba(20, 34, 27, 0.76);
   backdrop-filter: blur(8px);
-  color: #ffffff;
+  color: #faf9f6;
   font-size: 0.86rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
-.fav-hero-btn:hover,
-.fav-hero-btn.active {
-  background: rgba(255, 255, 255, 0.96);
-  color: #0f172a;
-  border-color: #ffffff;
+.fav-hero-btn:hover:not(.active),
+.fav-hero-btn:focus-visible:not(.active) {
+  background: #faf9f6;
+  color: #1b4332;
+  border-color: #faf9f6;
+}
+
+.fav-hero-btn.active,
+.fav-hero-btn.active:hover {
+  background: #1b4332;
+  color: #faf9f6;
+  border-color: #1b4332;
+}
+
+.fav-hero-btn:focus-visible {
+  outline: 3px solid #1b4332;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px #faf9f6;
 }
 
 .chart-wrap {

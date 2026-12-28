@@ -1,4 +1,5 @@
 import { inquirySourceId } from '../router/inquiryReturn.js'
+import { isRejectedOutcome, requestErrorMessage } from './requestError.js'
 
 export const inquiryTypes = {
   product: '旅游产品咨询',
@@ -81,21 +82,30 @@ export function createInquiryPayload(form, source, sourceId) {
  * @returns {object} 无法确认持久化时返回 pending，供表单保留草稿。
  */
 export function getInquiryResult(response) {
-  const status = response?.status
+  const status = Number(response?.status)
   const result = response?.data
+  const code = Number(result?.code)
   const successfulHttp = status >= 200 && status < 300
   const message = typeof result?.message === 'string' ? result.message.trim() : ''
+  const errorResponse = { response }
 
-  if (status === 401 || (successfulHttp && result?.code === 401)) {
+  if (status === 401 || (successfulHttp && code === 401)) {
     return { state: 'unauthorized' }
   }
-  if (status === 400 || (successfulHttp && result?.code === 400)) {
+  if (status === 400 || (successfulHttp && code === 400)) {
     return { state: 'error', message: message || '请检查咨询信息后重新提交。' }
   }
-  if (result?.data?.outcome === 'rejected') {
+  // 仅 409/422 且明确 outcome=rejected 才表示确定未写入，5xx 一律视为结果不确定并保留草稿。
+  if (isRejectedOutcome(errorResponse)) {
     return { state: 'error', message: message || '咨询未写入，可以重新提交。' }
   }
-  if (successfulHttp && result?.code === 200 && inquirySourceId(result.data?.id)) {
+  if (status >= 500 || (successfulHttp && code >= 500)) {
+    return { state: 'pending' }
+  }
+  if (status >= 400 || (successfulHttp && code >= 400)) {
+    return { state: 'error', message: requestErrorMessage(errorResponse, '请检查咨询信息后重新提交。') }
+  }
+  if (successfulHttp && code === 200 && inquirySourceId(result?.data?.id)) {
     const inquiryNo = typeof result.data.inquiryNo === 'string' ? result.data.inquiryNo.trim() : ''
     if (inquiryNo) return { state: 'success', inquiryNo }
   }

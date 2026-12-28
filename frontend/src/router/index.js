@@ -1,3 +1,4 @@
+import { accountStorage } from '@/utils/session'
 import { createRouter, createWebHistory } from 'vue-router'
 import {
   bookingHash,
@@ -7,7 +8,6 @@ import {
   inquiryLogin,
   resolveSafeReturn
 } from './inquiryReturn'
-import { readStored } from '../utils/travelStorage.js'
 
 const routes = [
   {
@@ -132,8 +132,8 @@ const router = createRouter({
 router.beforeEach((to, from, next) => {
   document.title = to.meta.title || 'GoBeyond去远方'
 
-  const token = readStored('token')
-  const isLoggedInFlag = readStored('isLoggedIn') === 'true'
+  const token = accountStorage.getItem('token')
+  const isLoggedInFlag = accountStorage.getItem('isLoggedIn') === 'true'
 
   // 清理失效会话标记（有登录标记但无 token）
   if (isLoggedInFlag && !token) {
@@ -156,6 +156,11 @@ router.beforeEach((to, from, next) => {
   }
 
   next()
+})
+
+window.addEventListener('auth-expired', () => {
+  const route = router.currentRoute.value
+  if (route.name !== 'Login') router.replace(inquiryLogin(router, route))
 })
 
 export default router

@@ -175,10 +175,12 @@
 </template>
 
 <script setup>
+import { accountStorage, setAuthSession } from '@/utils/session'
 import { ref, reactive, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { resolveSafeReturn } from '@/router/inquiryReturn'
-import request from '@/api/request'
+import { userApi } from '@/api'
+import { authErrorMessage, isCanceledRequest, isRateLimited, requestErrorMessage } from '@/utils/requestError'
 import BrandLogo from '@/components/BrandLogo.vue'
 import Input from '@/components/ui/Input.vue'
 import Icon from '@/components/ui/Icon.vue'
@@ -189,15 +191,15 @@ const router = useRouter()
 const route = useRoute()
 
 const registerForm = reactive({
-  username: localStorage.getItem('rememberedEmail') || '',
+  username: accountStorage.getItem('rememberedEmail') || '',
   realName: '',
   password: '',
   confirmPassword: '',
-  email: localStorage.getItem('rememberedEmail') || '',
+  email: accountStorage.getItem('rememberedEmail') || '',
   phone: '',
   captcha: '',
   captchaUuid: '',
-  remember: localStorage.getItem('rememberEmail') === 'true'
+  remember: accountStorage.getItem('rememberEmail') === 'true'
 })
 
 const loading = ref(false)
@@ -255,25 +257,27 @@ const validateForm = (phone) => {
     errors.captcha = '请输入验证码'
     isValid = false
   }
+  if (!registerForm.captchaUuid) {
+    errors.captcha = '请刷新验证码后再注册'
+    isValid = false
+  }
   return isValid
 }
 
 const refreshCaptcha = async () => {
   try {
-    const response = await request.get('/users/captcha?t=' + Date.now(), { silent: true })
-    if (response) {
-      const captchaData = String(response).split('|')
-      if (captchaData.length === 2) {
-        captchaImage.value = captchaData[0]
-        registerForm.captchaUuid = captchaData[1]
-        return
-      }
+    const response = await userApi.getCaptcha()
+    const [image, uuid, extra] = String(response).split('|')
+    if (!image.startsWith('data:image/') || !uuid?.trim() || extra !== undefined) {
+      throw new Error('验证码格式错误')
     }
-    throw new Error('验证码格式错误')
+    captchaImage.value = image
+    registerForm.captchaUuid = uuid
   } catch (error) {
-    console.error('获取验证码失败:', error)
-    showError('验证码加载失败，请点击刷新重试')
+    if (isCanceledRequest(error)) return
+    showError(requestErrorMessage(error, '验证码加载失败，请点击刷新重试'))
     captchaImage.value = ''
+    registerForm.captchaUuid = ''
   }
 }
 
@@ -285,7 +289,7 @@ const handleRegister = async () => {
   registerError.value = ''
 
   try {
-    const response = await request.post('/users/register', {
+    const response = await userApi.register({
       username: registerForm.username.trim(),
       realName: registerForm.realName.trim(),
       password: registerForm.password,
@@ -296,34 +300,31 @@ const handleRegister = async () => {
       captchaUuid: registerForm.captchaUuid
     })
 
-    if (response.token) {
-      localStorage.setItem('isLoggedIn', 'true')
-      localStorage.setItem('username', response.username)
-      localStorage.setItem('token', response.token)
-      window.dispatchEvent(new Event('auth-changed'))
+    if (response?.token) {
+      setAuthSession(response)
 
       if (registerForm.remember) {
-        localStorage.setItem('rememberedEmail', registerForm.email)
-        localStorage.setItem('rememberEmail', 'true')
+        accountStorage.setItem('rememberedEmail', registerForm.email)
+        accountStorage.setItem('rememberEmail', 'true')
       } else {
-        localStorage.removeItem('rememberedEmail')
-        localStorage.removeItem('rememberEmail')
+        accountStorage.removeItem('rememberedEmail')
+        accountStorage.removeItem('rememberEmail')
       }
 
       Message.success('注册成功！欢迎加入GoBeyond！')
       const redirect = resolveSafeReturn(router, route.query.redirect)
-      setTimeout(() => {
-        router.push(redirect || '/')
-      }, 400)
+      await router.replace(redirect || '/')
     } else {
-      throw new Error(response.message || '注册失败')
+      throw new Error(response?.message || '注册失败')
     }
   } catch (error) {
-    console.error('注册失败:', error)
-    const errorMsg = error?.response?.data?.message || error.message || '注册失败，请检查信息'
-    registerForm.captcha = ''
-    refreshCaptcha()
-    showError(errorMsg)
+    if (isCanceledRequest(error)) return
+    showError(authErrorMessage(error, '注册失败，请检查信息'))
+    // 429 表示请求被频控拦截、验证码尚未核销，保留当前验证码避免连续刷新加重限流。
+    if (!isRateLimited(error)) {
+      registerForm.captcha = ''
+      await refreshCaptcha()
+    }
   } finally {
     loading.value = false
   }

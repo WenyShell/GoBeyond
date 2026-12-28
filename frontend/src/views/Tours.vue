@@ -187,9 +187,10 @@
                 type="button"
                 :class="['fav-card-btn', { active: isTourFav(tour.id) }]"
                 :aria-label="isTourFav(tour.id) ? '取消收藏' : '收藏线路'"
+                :aria-pressed="isTourFav(tour.id)"
                 @click.stop="handleToggleFav(tour)"
               >
-                <Icon name="heart" :size="15" :filled="isTourFav(tour.id)" :color="isTourFav(tour.id) ? '#ef4444' : '#ffffff'" />
+                <Icon name="heart" :size="17" :filled="isTourFav(tour.id)" />
               </button>
               <span class="media-badge rating-badge">
                 <Icon name="star-filled" :size="13" color="#f59e0b" />
@@ -260,6 +261,7 @@ import { destinationApi, tagApi, tourApi } from '@/api'
 import { inquiryHash } from '@/router/inquiryReturn'
 import { Button, Icon, Pagination } from '@/components/ui'
 import { Message } from '@/utils/message'
+import { requestErrorMessage } from '@/utils/requestError'
 import { handleImageError } from '@/utils/media'
 import { extractListAndTotal, formatGroupSize, normalizeDestination, normalizeTour } from '@/utils/normalize'
 import { isFavorite, toggleFavorite } from '@/utils/favorites'
@@ -433,7 +435,7 @@ const fetchTours = async () => {
   } catch (error) {
     if (controller.signal.aborted) return
     console.error('获取旅游线路失败:', error)
-    errorMessage.value = error?.message || '网络连接异常，请点击重试'
+    errorMessage.value = requestErrorMessage(error, '网络连接异常，请点击重试')
     toursList.value = []
     total.value = 0
   } finally {
@@ -533,6 +535,7 @@ const isTourFav = (id) => {
   return isFavorite('tours', id)
 }
 const handleToggleFav = (tour) => {
+  if (tour?.id == null) return
   const added = toggleFavorite('tours', tour)
   favVersion.value++
   Message.success(added ? `已收藏「${tour.title}」` : `已取消收藏「${tour.title}」`)
@@ -866,34 +869,45 @@ onUnmounted(() => {
 
 .fav-card-btn {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 32px;
-  height: 32px;
+  top: 10px;
+  right: 10px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(15, 23, 42, 0.48);
+  border: 1.5px solid rgba(250, 249, 246, 0.85);
+  background: rgba(20, 34, 27, 0.76);
   backdrop-filter: blur(6px);
+  color: #faf9f6;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   z-index: 2;
-  transition: transform 0.2s, background-color 0.2s;
+  transition: background-color 0.2s, color 0.2s, border-color 0.2s;
 }
 
-.card-compare { position: absolute; top: 12px; right: 52px; z-index: 2; }
+.card-compare { position: absolute; top: 10px; right: 58px; z-index: 2; }
 .match-actions { gap: 14px; }
 .match-actions [aria-pressed="true"] { font-weight: 600; }
 
-.fav-card-btn:hover {
-  transform: scale(1.08);
-  background: rgba(255, 255, 255, 0.92);
+.fav-card-btn:hover:not(.active),
+.fav-card-btn:focus-visible:not(.active) {
+  background: #faf9f6;
+  color: #1b4332;
+  border-color: #faf9f6;
 }
 
-.fav-card-btn.active {
-  background: rgba(255, 255, 255, 0.95);
-  border-color: #ffffff;
+.fav-card-btn.active,
+.fav-card-btn.active:hover {
+  background: #1b4332;
+  color: #faf9f6;
+  border-color: #1b4332;
+}
+
+.fav-card-btn:focus-visible {
+  outline: 3px solid #1b4332;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px #faf9f6;
 }
 
 .card-body {

@@ -1,20 +1,12 @@
 import axios from 'axios'
 import { Message } from '@/utils/message'
-import { clearAuthSession } from '../router/inquiryReturn.js'
-import { getOrCreateVisitorId, readStored } from '../utils/travelStorage.js'
+import { accountStorage, clearAuthSession } from '@/utils/session'
+import { isRejectedOutcome, requestErrorMessage, requestErrorStatus } from '@/utils/requestError'
+import { getOrCreateVisitorId } from '../utils/travelStorage.js'
 
-/**
- * 返回匿名访客标识，首次访问生成；存储受限时在当前页面复用。
- * @returns {string} 发给服务端的访客标识。
- */
+/** 返回匿名访客标识，首次访问生成；存储受限时在当前页面复用。 */
 export function getVisitorId() {
   return getOrCreateVisitorId()
-}
-
-function expireRequestSession(config) {
-  // 跨账号的旧请求可能晚于新登录返回，只有同一个令牌才能清除会话。
-  const token = readStored('token')
-  if (token && config?.headers?.Authorization === `Bearer ${token}`) clearAuthSession()
 }
 
 const configuredBase = process.env.VUE_APP_API_URL || '/api'
@@ -25,78 +17,46 @@ const baseURL = /^https?:\/\/[^/]+\/?$/.test(configuredBase) ? configuredBase.re
 const service = axios.create({
   baseURL,
   timeout: 10000,
-  headers: {
-    'Content-Type': 'application/json'
-  }
+  headers: { 'Content-Type': 'application/json' }
 })
 
-// 请求拦截器
-service.interceptors.request.use(
-  config => {
-    const token = readStored('token')
-    if (token) {
-      config.headers['Authorization'] = `Bearer ${token}`
-    }
-    config.headers['X-Visitor-Id'] = getVisitorId()
-    return config
-  },
-  error => {
-    throw error
-  },
-  { synchronous: true }
-)
+service.interceptors.request.use(config => {
+  const token = config.anonymous ? null : (config.authToken ?? accountStorage.getItem('token'))
+  config.sentToken = token
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  config.headers['X-Visitor-Id'] = getVisitorId()
+  return config
+}, error => Promise.reject(error), { synchronous: true })
 
-// 响应拦截器
-service.interceptors.response.use(
-  response => {
-    if (response.config.preserveResult) {
-      return response
-    }
-    const res = response.data
-    if (res && typeof res === 'object' && 'code' in res) {
-      if (res.code === 200 || res.code === 0) {
-        return res.data !== undefined ? res.data : res
-      }
-      if (res.code === 401) expireRequestSession(response.config)
-      const err = new Error(res.message || '请求失败')
-      err.code = res.code
-      err.response = response
-      return Promise.reject(err)
-    }
-    return res
-  },
-  error => {
-    if (error.config?.preserveResult) {
-      return Promise.reject(error)
-    }
-    if (!error.config?.silent) console.error('Response error:', error)
-
-    let message = '网络错误，请稍后重试'
-    if (error.response) {
-      switch (error.response.status) {
-        case 401:
-          message = '登录已过期，请重新登录'
-          expireRequestSession(error.config)
-          break
-        case 403:
-          message = '拒绝访问'
-          break
-        case 404:
-          message = '请求的资源不存在'
-          break
-        case 500:
-          message = '服务器繁忙，请稍后重试'
-          break
-        default:
-          message = error.response.data?.message || '请求失败'
-      }
-    }
-
-    if (!error.config?.silent) {
-      Message.error(message)
-    }
-    return Promise.reject(error)
+function rejectRequest(error, config) {
+  // 主动取消不是失败，交给调用方静默处理，不弹提示也不清会话。
+  if (axios.isCancel(error)) return Promise.reject(error)
+  const status = requestErrorStatus(error)
+  // 仅受保护请求且令牌与当前会话一致时判定为真正过期，避免登录自身或旧请求误清会话。
+  if (status === 401 && config?.protectedRequest &&
+      config.sentToken && config.sentToken === accountStorage.getItem('token')) {
+    clearAuthSession()
+    window.dispatchEvent(new Event('auth-expired'))
   }
-)
+  error.status = status
+  error.rejected = isRejectedOutcome(error)
+  error.message = requestErrorMessage(error)
+  if (config?.preserveResult) return Promise.reject(error)
+  if (!config?.silent) Message.error(error.message)
+  return Promise.reject(error)
+}
+
+service.interceptors.response.use(response => {
+  if (response.config.preserveResult) return response
+  const result = response.data
+  if (result && typeof result === 'object' && 'code' in result) {
+    if ([0, 200].includes(Number(result.code))) {
+      return result.data !== undefined ? result.data : result
+    }
+    const error = Object.assign(new Error(), { code: result.code, response })
+    return rejectRequest(error, response.config)
+  }
+  return result
+}, error => rejectRequest(error, error.config))
 
 export default service

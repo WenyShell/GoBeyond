@@ -55,6 +55,17 @@ export function writeStored(key, value, storage = browserStorage()) {
 }
 
 /**
+ * 删除指定键，同时清理内存里的最新值。
+ * @param {string} key 存储键。
+ * @param {Storage|null} [storage] 可选存储。
+ * @returns {void}
+ */
+export function removeStored(key, storage = browserStorage()) {
+  if (storage === browserStorage()) memory.delete(key)
+  try { storage?.removeItem(key) } catch { /* 在当前页面继续使用 */ }
+}
+
+/**
  * 读取 JSON，旧键缺失或内容损坏时采用调用方的默认值。
  * @param {string} key 存储键。
  * @param {*} fallback 默认值。

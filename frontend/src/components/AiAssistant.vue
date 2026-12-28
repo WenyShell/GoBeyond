@@ -46,6 +46,7 @@
             </button>
 
             <button
+              v-if="isAdmin"
               type="button"
               :class="['icon-btn', { active: activeView === 'config' }]"
               :title="activeView === 'config' ? '返回对话' : '外部模型配置'"
@@ -513,8 +514,8 @@
           </form>
         </template>
 
-        <!-- 视图二：内嵌外部模型配置面板 -->
-        <div v-else class="config-scroll">
+        <!-- 视图二：内嵌外部模型配置面板（仅管理员可见） -->
+        <div v-else-if="isAdmin" class="config-scroll">
           <div class="config-head-row">
             <div>
               <h3>外部模型配置</h3>
@@ -617,6 +618,7 @@ import {
 } from '@/utils/aiCards'
 import { resolveAiPageLink } from '@/utils/aiNavigation'
 import { isUnauthorized } from '@/utils/chatStream'
+import { isCanceledRequest, requestErrorMessage, requestErrorStatus } from '@/utils/requestError'
 import { renderAssistantMarkdown } from '@/utils/markdown'
 import { createSpeechInput } from '@/utils/speechInput'
 import { inquiryTypes } from '@/utils/inquiry'
@@ -624,10 +626,20 @@ import { isFavorite, toggleFavorite } from '@/utils/favorites'
 import { compareDrawerOpen } from '@/utils/compare'
 import { preferencesOpen } from '@/utils/preferences'
 import { clearAuthSession, hasActiveSession, resolveSafeReturn } from '@/router/inquiryReturn'
+import { accountStorage } from '@/utils/session'
 
 const router = useRouter()
 const route = useRoute()
 
+const authRevision = ref(0)
+const isAdmin = computed(() => {
+  authRevision.value
+  return String(accountStorage.getItem('role') ?? '') === '1'
+})
+// 退出登录、切换账号或角色被降级时，立即离开管理员配置视图。
+watch(isAdmin, admin => {
+  if (!admin && activeView.value === 'config') activeView.value = 'chat'
+})
 const isOpen = ref(false)
 const isWide = ref(false)
 const activeView = ref('chat')
@@ -644,7 +656,7 @@ const composingDraft = ref(false)
 let queuedTranscript = null
 
 const canInsertPrompt = computed(() => !sending.value && speechState.value === 'idle' && !composingDraft.value)
-const syncFavoriteCards = () => { favoriteRevision.value++ }
+const syncFavoriteCards = () => { favoriteRevision.value++; authRevision.value++ }
 const isTourFavorite = id => {
   void favoriteRevision.value
   return isFavorite('tours', id)
@@ -813,7 +825,8 @@ const configForm = reactive({
 })
 const configMeta = reactive({
   maskedApiKey: '',
-  configured: false
+  configured: false,
+  baseUrl: ''
 })
 const configBusy = reactive({
   save: false,
@@ -895,6 +908,7 @@ const loadConfig = async () => {
     const res = await aiApi.getConfig()
     if (res && typeof res === 'object') {
       configForm.baseUrl = res.baseUrl || ''
+      configMeta.baseUrl = configForm.baseUrl
       configForm.apiKey = ''
       configForm.model = res.model || ''
       configForm.temperature = res.temperature != null ? Number(res.temperature) : 0.7
@@ -921,17 +935,27 @@ const loadConfig = async () => {
 
 const openPanel = (view = 'chat') => {
   isOpen.value = true
-  activeView.value = view === 'config' ? 'config' : 'chat'
-  loadConfig()
-  if (activeView.value === 'chat') scrollToBottom()
+  activeView.value = isAdmin.value && view === 'config' ? 'config' : 'chat'
+  if (activeView.value === 'config') loadConfig()
+  else scrollToBottom()
 }
 
 const toggleConfigView = () => {
+  if (!isAdmin.value) return
   testResult.text = ''
   activeView.value = activeView.value === 'config' ? 'chat' : 'config'
-  if (activeView.value === 'config') {
-    loadConfig()
+  if (activeView.value === 'config') loadConfig()
+}
+
+const ensureConfigKey = () => {
+  const baseUrl = configForm.baseUrl.trim()
+  const key = configForm.apiKey.trim()
+  if (baseUrl !== configMeta.baseUrl && !key) {
+    testResult.ok = false
+    testResult.text = '修改服务地址时请填写对应的新 API Key；地址未改时可留空保留已有 Key。'
+    return false
   }
+  return true
 }
 
 const applyProviderPreset = (preset) => {
@@ -953,13 +977,14 @@ const buildConfigPayload = () => {
 }
 
 const handleSaveConfig = async () => {
-  if (anyConfigBusy.value) return
+  if (anyConfigBusy.value || !ensureConfigKey()) return
   configBusy.save = true
   testResult.text = ''
   try {
     const res = await aiApi.saveConfig(buildConfigPayload())
     Message.success('模型配置已保存')
     configForm.apiKey = ''
+    configMeta.baseUrl = configForm.baseUrl.trim()
     if (res && typeof res === 'object') {
       configMeta.maskedApiKey = res.maskedApiKey || res.apiKeyMasked || configMeta.maskedApiKey
       const mode = String(res.mode || '').toLowerCase()
@@ -974,27 +999,47 @@ const handleSaveConfig = async () => {
       await loadConfig()
     }
   } catch (error) {
-    testResult.ok = false
-    testResult.text = error?.response?.data?.message || error?.message || '保存配置失败，请检查参数'
+    if (isUnauthorized(error)) {
+      // 受保护请求已由全局清理时直接回到登录；兜底防止旧路径遗漏清理。
+      if (hasActiveSession()) {
+        Message.warning('登录状态已过期，请重新登录')
+        goToLogin()
+      }
+    } else {
+      testResult.ok = false
+      testResult.text = requestErrorMessage(error, '保存配置失败，请检查参数')
+    }
   } finally {
     configBusy.save = false
   }
 }
 
 const handleTestConfig = async () => {
-  if (anyConfigBusy.value) return
+  if (anyConfigBusy.value || !ensureConfigKey()) return
   configBusy.test = true
   testResult.text = ''
   const started = Date.now()
   try {
     const res = await aiApi.testConfig(buildConfigPayload())
+    if (res && typeof res === 'object' && res.ok === false) {
+      testResult.ok = false
+      testResult.text = '连通性测试未通过，请核对 Base URL、API Key 与 Model。'
+      return
+    }
     const latency = res?.latencyMs ?? res?.elapsedMs ?? (Date.now() - started)
     const modelName = res?.model || configForm.model || '当前模型'
     testResult.ok = true
     testResult.text = `连通成功（${modelName}，耗时 ${latency} ms）`
   } catch (error) {
+    if (isUnauthorized(error)) {
+      if (hasActiveSession()) {
+        Message.warning('登录状态已过期，请重新登录')
+        goToLogin()
+      }
+      return
+    }
     testResult.ok = false
-    testResult.text = error?.response?.data?.message || error?.message || '连通性测试失败，请核对 Base URL、API Key 与 Model'
+    testResult.text = requestErrorMessage(error, '连通性测试失败，请核对 Base URL、API Key 与 Model')
   } finally {
     configBusy.test = false
   }
@@ -1009,8 +1054,15 @@ const handleResetConfig = async () => {
     Message.success('已恢复默认配置')
     await loadConfig()
   } catch (error) {
+    if (isUnauthorized(error)) {
+      if (hasActiveSession()) {
+        Message.warning('登录状态已过期，请重新登录')
+        goToLogin()
+      }
+      return
+    }
     testResult.ok = false
-    testResult.text = error?.response?.data?.message || error?.message || '恢复默认失败'
+    testResult.text = requestErrorMessage(error, '恢复默认失败')
   } finally {
     configBusy.reset = false
   }
@@ -1105,15 +1157,24 @@ const sendMessage = async (text) => {
     message.metadata = metadata
     if (Array.isArray(metadata.toolSteps) && metadata.toolSteps.length) message.displaySteps = metadata.toolSteps
   } catch (error) {
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || isCanceledRequest(error)) return
     if (isUnauthorized(error)) {
       cancelReply()
       Message.warning('登录状态已过期，请重新登录')
       goToLogin()
       return
     }
+    if (requestErrorStatus(error) === 403) {
+      // 会话归属变化或无权访问：保留当前消息供查看，立即生成新会话 ID 并提示重开。
+      const next = createSessionId()
+      sessionId.value = next
+      persistAssistantSession(next)
+      message.isError = true
+      message.content = '当前对话已失效，已为你开启新会话，请重新发送问题。'
+      return
+    }
     message.isError = true
-    message.content = error?.response?.data?.message || error?.message || '请求超时或服务暂不可用，请稍后重试。'
+    message.content = requestErrorMessage(error, '请求超时或服务暂不可用，请稍后重试。')
   } finally {
     if (activeReply?.controller === controller) {
       activeReply = null
@@ -1213,12 +1274,14 @@ const handleConfirmOrder = async (card) => {
     })
     await scrollToBottom()
   } catch (error) {
-    if (error?.response?.status === 401 || error?.code === 401) {
-      Message.warning('登录状态已过期，请重新登录')
-      goToLogin()
+    if (isUnauthorized(error)) {
+      if (hasActiveSession()) {
+        Message.warning('登录状态已过期，请重新登录')
+        goToLogin()
+      }
       return
     }
-    card.error = error?.response?.data?.message || error?.message || '生成预订单失败，请重试'
+    card.error = requestErrorMessage(error, '生成预订单失败，请重试')
   } finally {
     card.submitting = false
   }
@@ -1263,31 +1326,81 @@ const handleConfirmInquiry = async (card) => {
     })
     await scrollToBottom()
   } catch (error) {
-    if (error?.response?.status === 401 || error?.code === 401) {
-      Message.warning('登录状态已过期，请重新登录')
-      goToLogin()
+    if (isUnauthorized(error)) {
+      if (hasActiveSession()) {
+        Message.warning('登录状态已过期，请重新登录')
+        goToLogin()
+      }
       return
     }
-    card.error = error?.response?.data?.message || error?.message || '提交咨询单失败，请重试'
+    card.error = requestErrorMessage(error, '提交咨询单失败，请重试')
   } finally {
     card.submitting = false
   }
 }
 
+function createSessionId() {
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+function resetAssistantSession(event) {
+  stopSpeech()
+  cancelReply()
+  const oldId = sessionId.value
+  const previousToken = typeof event?.detail?.previous === 'string' ? event.detail.previous : ''
+  packingChecksById.clear()
+  messages.value = []
+  inputText.value = ''
+  incomingPrompt.value = ''
+  sessionId.value = createSessionId()
+  try { sessionStorage.removeItem(SESSION_KEY) } catch { /* 存储受限时仍使用内存会话。 */ }
+  persistAssistantSession(sessionId.value)
+  activeView.value = 'chat'
+  configForm.baseUrl = ''
+  configForm.apiKey = ''
+  configForm.model = ''
+  configMeta.maskedApiKey = ''
+  configMeta.configured = false
+  configMeta.baseUrl = ''
+  testResult.ok = true
+  testResult.text = ''
+  if (oldId) {
+    // 用变化前的身份清理服务端旧会话；游客走 Servlet Cookie，登录用户走旧令牌。
+    aiApi.clearSession(oldId, previousToken ? { authToken: previousToken } : { anonymous: true }).catch(() => {})
+  }
+}
+
+let clearingSession = false
 const handleClearSession = async () => {
+  if (clearingSession) return
+  clearingSession = true
   stopSpeech()
   cancelReply()
   const oldId = sessionId.value
   packingChecksById.clear()
   messages.value = []
-  sessionId.value = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  sessionId.value = createSessionId()
   persistAssistantSession(sessionId.value)
   try {
     await aiApi.clearSession(oldId)
-  } catch {
-    // 忽略后端会话清理异常
+    Message.success('对话已清空')
+  } catch (error) {
+    if (isCanceledRequest(error)) return
+    if (requestErrorStatus(error) === 403) {
+      Message.warning('当前对话已失效，已为你开启新对话')
+    } else if (isUnauthorized(error)) {
+      if (hasActiveSession()) {
+        Message.warning('登录状态已过期，请重新登录')
+        goToLogin()
+      } else {
+        Message.warning('当前对话已失效，已为你开启新对话')
+      }
+    } else {
+      Message.info('本地对话已清空')
+    }
+  } finally {
+    clearingSession = false
   }
-  Message.success('对话已清空')
 }
 
 const handleOpenEvent = (event) => {
@@ -1322,6 +1435,7 @@ onMounted(() => {
   window.addEventListener(preferencesOpen, closeForModalDrawer)
   window.addEventListener('favorites-changed', syncFavoriteCards)
   window.addEventListener('auth-changed', syncFavoriteCards)
+  window.addEventListener('auth-cleared', resetAssistantSession)
 })
 
 onUnmounted(() => {
@@ -1331,6 +1445,7 @@ onUnmounted(() => {
   window.removeEventListener(preferencesOpen, closeForModalDrawer)
   window.removeEventListener('favorites-changed', syncFavoriteCards)
   window.removeEventListener('auth-changed', syncFavoriteCards)
+  window.removeEventListener('auth-cleared', resetAssistantSession)
 })
 </script>
 
