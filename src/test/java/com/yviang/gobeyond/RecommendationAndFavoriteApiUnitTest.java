@@ -311,8 +311,14 @@ class RecommendationAndFavoriteApiUnitTest {
     void favoritesApi_toggleRecordsBehaviorAndSyncIsIdempotent() throws Exception {
         when(userService.getById(42L)).thenReturn(alice);
         when(tourMapper.selectById(10L)).thenReturn(chuanxiTour);
-        when(destinationMapper.selectById(1L)).thenReturn(sanyaDest);
-        when(tourMapper.selectById(999L)).thenReturn(null);
+        when(tourMapper.selectByIds(any())).thenAnswer(inv -> {
+            List<Long> ids = inv.getArgument(0);
+            return ids.stream().filter(id -> id == 10L).map(id -> chuanxiTour).toList();
+        });
+        when(destinationMapper.selectByIds(any())).thenAnswer(inv -> {
+            List<Long> ids = inv.getArgument(0);
+            return ids.stream().filter(id -> id == 1L).map(id -> sanyaDest).toList();
+        });
 
         // 模拟内存收藏集合验证幂等切换与同步
         Map<String, UserFavorite> favStore = new LinkedHashMap<>();

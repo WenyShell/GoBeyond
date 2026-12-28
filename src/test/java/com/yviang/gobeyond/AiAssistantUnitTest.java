@@ -43,6 +43,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -102,6 +103,8 @@ class AiAssistantUnitTest {
     private AtomicReference<AiModelConfig> dbConfigStore;
     private User alice;
     private String aliceToken;
+    private User admin;
+    private String adminToken;
     private Tour sanyaTour;
     private Tour jiuzhaiTour;
     private Destination sanyaDest;
@@ -160,6 +163,15 @@ class AiAssistantUnitTest {
         alice.setStatus(1);
         alice.setRole(0);
         aliceToken = JwtUtil.generateToken(42L, "alice");
+
+        // /api/ai/config* 由共享 AuthInterceptor 强制要求管理员角色（role=1）
+        admin = new User();
+        admin.setId(7L);
+        admin.setUsername("admin");
+        admin.setStatus(1);
+        admin.setRole(1);
+        adminToken = JwtUtil.generateToken(7L, "admin");
+        lenient().when(userService.getById(7L)).thenReturn(admin);
 
         sanyaDest = new Destination();
         sanyaDest.setId(1L);
@@ -234,7 +246,7 @@ class AiAssistantUnitTest {
     @Test
     void configLifecycle_maskKey_preserveExistingKey_reset_andTestWithoutKey() throws Exception {
         // 1. 默认配置读取
-        mockMvc.perform(get("/api/ai/config"))
+        mockMvc.perform(get("/api/ai/config").header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.provider").value("deepseek"))
@@ -246,6 +258,7 @@ class AiAssistantUnitTest {
 
         // 2. 未填 Key 测试返回 ok=false
         mockMvc.perform(post("/api/ai/config/test")
+                        .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isOk())
@@ -256,6 +269,7 @@ class AiAssistantUnitTest {
         // 3. 更新配置写入 Key，返回脱敏 Key 且绝不暴露明文
         String secretKey = "sk-secret-key-1234567890";
         mockMvc.perform(put("/api/ai/config")
+                        .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -278,6 +292,7 @@ class AiAssistantUnitTest {
 
         // 4. 再次更新不传 apiKey（空串），应保留已有 Key
         mockMvc.perform(put("/api/ai/config")
+                        .header("Authorization", "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -296,7 +311,7 @@ class AiAssistantUnitTest {
         assertEquals(secretKey, dbConfigStore.get().getApiKey());
 
         // 5. 重置配置回到默认
-        mockMvc.perform(post("/api/ai/config/reset"))
+        mockMvc.perform(post("/api/ai/config/reset").header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.source").value("default"))
                 .andExpect(jsonPath("$.data.provider").value("deepseek"))
@@ -382,6 +397,7 @@ class AiAssistantUnitTest {
 
     @Test
     void localFallback_routesIntentsAndSupportsOptionalAuthAndSessionClear() throws Exception {
+        MockHttpSession guest = new MockHttpSession();
         when(destinationService.getAllActive()).thenReturn(List.of(sanyaDest, jiuzhaiDest));
         when(tagService.getAllTags()).thenReturn(sanyaTour.getTags());
         when(tourService.getHotTours(any(Integer.class))).thenReturn(List.of(sanyaTour, jiuzhaiTour));
@@ -391,6 +407,7 @@ class AiAssistantUnitTest {
 
         // 1. 目的地查询（匿名 + 无效 Token 也应静默按匿名处理，不报 401）
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .header("Authorization", "Bearer invalid.jwt.token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -404,6 +421,7 @@ class AiAssistantUnitTest {
 
         // 2. 线路对比 -> tour_compare
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 { "sessionId": "sess-1", "message": "帮我对比一下三亚和九寨沟" }
@@ -413,6 +431,7 @@ class AiAssistantUnitTest {
 
         // 3. 匿名查我的记录 -> auth_required
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 { "sessionId": "sess-1", "message": "查一下我的订单" }
@@ -421,7 +440,7 @@ class AiAssistantUnitTest {
                 .andExpect(jsonPath("$.data.cards[0].type").value("auth_required"))
                 .andExpect(jsonPath("$.data.cards[0].redirect").value("/login"));
 
-        // 4. 登录态查我的记录 -> my_records
+        // 4. 登录态查我的记录 -> my_records（登录用户会话归属为 userId，与匿名访客会话隔离）
         when(userService.getById(42L)).thenReturn(alice);
         when(orderMapper.selectByUserId(42L)).thenReturn(List.of());
         when(inquiryMapper.selectByUserId(42L)).thenReturn(List.of());
@@ -429,13 +448,14 @@ class AiAssistantUnitTest {
                         .header("Authorization", "Bearer " + aliceToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                { "sessionId": "sess-1", "message": "查一下我的订单" }
+                                { "sessionId": "sess-alice", "message": "查一下我的订单" }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.cards[0].type").value("my_records"));
 
         // 5. 下单草稿 -> order_draft
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 { "sessionId": "sess-1", "message": "帮我预订线路1，2个人" }
@@ -446,6 +466,7 @@ class AiAssistantUnitTest {
 
         // 6. 定制咨询草稿 -> inquiry_draft
         mockMvc.perform(post("/api/ai/chat")
+                        .session(guest)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 { "sessionId": "sess-1", "message": "我要定制三亚行程，联系顾问" }
@@ -453,12 +474,84 @@ class AiAssistantUnitTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.cards[0].type").value("inquiry_draft"));
 
-        // 7. 清空会话记忆
-        assertEquals(12, aiSessionMemory.getMessageCount("sess-1"));
+        // 7. 清空会话记忆（DELETE /api/ai/sessions/** 必须登录；跨 Owner 清空返回 403；本人会话成功）
         mockMvc.perform(delete("/api/ai/sessions/sess-1"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401));
+        mockMvc.perform(delete("/api/ai/sessions/sess-1")
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(delete("/api/ai/sessions/sess-alice")
+                        .header("Authorization", "Bearer " + aliceToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
-        assertEquals(0, aiSessionMemory.getMessageCount("sess-1"));
+    }
+
+    @Test
+    void allConfigRoutesRequireAnAdministrator() throws Exception {
+        when(userService.getById(42L)).thenReturn(alice);
+        assertConfigDenied(get("/api/ai/config"), 401, null);
+        assertConfigDenied(get("/api/ai/config"), 403, "Bearer " + aliceToken);
+        assertConfigDenied(put("/api/ai/config").contentType(MediaType.APPLICATION_JSON).content("{}"), 401, null);
+        assertConfigDenied(put("/api/ai/config").contentType(MediaType.APPLICATION_JSON).content("{}"), 403, "Bearer " + aliceToken);
+        assertConfigDenied(post("/api/ai/config/reset"), 401, null);
+        assertConfigDenied(post("/api/ai/config/reset"), 403, "Bearer " + aliceToken);
+        assertConfigDenied(post("/api/ai/config/test").contentType(MediaType.APPLICATION_JSON).content("{}"), 401, null);
+        assertConfigDenied(post("/api/ai/config/test").contentType(MediaType.APPLICATION_JSON).content("{}"), 403, "Bearer " + aliceToken);
+    }
+
+    private void assertConfigDenied(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,
+                                    int code, String authorization) throws Exception {
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        mockMvc.perform(request).andExpect(status().is(code)).andExpect(jsonPath("$.code").value(code));
+    }
+
+    @Test
+    void chatStreamAndClearEnforceSessionOwnership() throws Exception {
+        when(userService.getById(42L)).thenReturn(alice);
+        MockHttpSession guest = new MockHttpSession();
+        MockHttpSession stranger = new MockHttpSession();
+        String guestId = "guest-conversation";
+        mockMvc.perform(post("/api/ai/chat").session(guest)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"guest-conversation\",\"message\":\"你好\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sessionId").value(guestId));
+
+        // 其他匿名 Servlet 会话与登录用户不得读取/清空访客会话
+        mockMvc.perform(post("/api/ai/chat").session(stranger)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"guest-conversation\",\"message\":\"你好\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(post("/api/ai/chat/stream").accept(MediaType.TEXT_EVENT_STREAM).session(stranger)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"guest-conversation\",\"message\":\"你好\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(post("/api/ai/chat")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"guest-conversation\",\"message\":\"你好\"}"))
+                .andExpect(status().isForbidden());
+
+        // 登录用户的会话仅本人可清空（管理员账号也不得跨 Owner 清空）
+        mockMvc.perform(post("/api/ai/chat")
+                        .header("Authorization", "Bearer " + aliceToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"account-conversation\",\"message\":\"你好\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/ai/sessions/account-conversation")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(delete("/api/ai/sessions/account-conversation")
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
     }
 
     @Test

@@ -3,7 +3,7 @@ package com.yviang.gobeyond.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yviang.gobeyond.interceptor.AuthInterceptor;
 import com.yviang.gobeyond.service.UserService;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -11,13 +11,19 @@ import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Web配置类
+ * Web 配置：注册共享 {@link AuthInterceptor}（JWT 认证 + 管理员边界）与静态资源映射。
  */
 @Configuration
-@RequiredArgsConstructor
 public class WebConfig implements WebMvcConfigurer {
 
     private final UserService userService;
+    private final String adminPathPrefix;
+
+    public WebConfig(UserService userService,
+                     @Value("${gobeyond.security.admin-path-prefix:/api/admin/}") String adminPathPrefix) {
+        this.userService = userService;
+        this.adminPathPrefix = adminPathPrefix;
+    }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
@@ -34,6 +40,6 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Bean
     public AuthInterceptor authInterceptor() {
-        return new AuthInterceptor(userService, new ObjectMapper());
+        return new AuthInterceptor(userService, new ObjectMapper(), adminPathPrefix);
     }
 }

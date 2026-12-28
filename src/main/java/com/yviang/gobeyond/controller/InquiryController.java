@@ -18,7 +18,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/inquiries")
 @RequiredArgsConstructor
-@CrossOrigin
+
 public class InquiryController {
 
     private final InquiryService inquiryService;

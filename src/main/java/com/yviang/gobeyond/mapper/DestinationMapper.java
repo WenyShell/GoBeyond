@@ -19,6 +19,11 @@ public interface DestinationMapper {
     Destination selectById(Long id);
 
     /**
+     * 批量按 ID 查询未删除目的地，消除收藏/列表场景下的 N+1 查询。
+     */
+    List<Destination> selectByIds(@Param("ids") List<Long> ids);
+
+    /**
      * 查询所有上架的目的地
      */
     List<Destination> selectAllActive();

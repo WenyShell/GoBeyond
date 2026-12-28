@@ -96,9 +96,21 @@ public class GlobalExceptionHandler {
      * @return 409 响应体
      */
     @ExceptionHandler(ConflictException.class)
-    public ResponseEntity<Result<Void>> handleConflict(ConflictException ex) {
+    public ResponseEntity<Result<Map<String, String>>> handleConflict(ConflictException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(Result.error(409, ex.getMessage()));
+                .body(Result.error(409, ex.getMessage(), REJECTED_OUTCOME));
+    }
+
+    /**
+     * 处理频控/冷却限流异常（HTTP 429 / 业务码 429）。
+     *
+     * @param ex 限流异常
+     * @return 429 响应体
+     */
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<Result<Void>> handleTooManyRequests(TooManyRequestsException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .body(Result.error(429, ex.getMessage()));
     }
 
     /**

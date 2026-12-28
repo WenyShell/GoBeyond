@@ -22,7 +22,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/tours")
 @RequiredArgsConstructor
-@CrossOrigin
+
 public class TourController {
 
     private final TourService tourService;

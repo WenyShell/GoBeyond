@@ -21,6 +21,11 @@ public interface TourMapper {
     Tour selectById(Long id);
 
     /**
+     * 批量按 ID 查询未删除产品，消除收藏/列表场景下的 N+1 查询。
+     */
+    List<Tour> selectByIds(@Param("ids") List<Long> ids);
+
+    /**
      * 查询所有上架的产品
      */
     List<Tour> selectAllActive();

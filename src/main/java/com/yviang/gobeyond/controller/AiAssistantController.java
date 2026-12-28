@@ -2,6 +2,7 @@ package com.yviang.gobeyond.controller;
 
 import com.yviang.gobeyond.ai.AiAssistantService;
 import com.yviang.gobeyond.ai.AiConfigService;
+import com.yviang.gobeyond.ai.AiSessionMemory.Owner;
 import com.yviang.gobeyond.ai.dto.AiActionConfirmResponse;
 import com.yviang.gobeyond.ai.dto.AiChatRequest;
 import com.yviang.gobeyond.ai.dto.AiChatResponse;
@@ -12,17 +13,22 @@ import com.yviang.gobeyond.common.Result;
 import com.yviang.gobeyond.dto.InquiryCreateRequest;
 import com.yviang.gobeyond.dto.OrderCreateRequest;
 import com.yviang.gobeyond.entity.User;
+import com.yviang.gobeyond.exception.ForbiddenException;
 import com.yviang.gobeyond.exception.UnauthorizedException;
 import com.yviang.gobeyond.interceptor.UserContext;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -36,7 +42,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  *       {@code POST /api/ai/chat}、{@code POST /api/ai/chat/stream}；</li>
  *   <li>严格鉴权写接口（两步确认第二步，必须登录，强归属 {@link UserContext#getCurrentUserId()}）：
  *       {@code POST /api/ai/actions/confirm-order}、{@code POST /api/ai/actions/confirm-inquiry}；</li>
- *   <li>配置管理与会话清理接口：提供脱敏配置查询、热更新、重置、连通性测试与单会话记忆清理。</li>
+ *   <li>AI 配置管理接口（{@code /api/ai/config*} 四个入口）由拦截器与控制器双重校验管理员角色（{@code role=1}）；</li>
+ *   <li>会话记忆按 Owner（登录用户 ID 或 Servlet HttpSession）归属隔离，跨归属访问统一返回 403。</li>
  * </ul>
  */
 @RestController
@@ -55,10 +62,15 @@ public class AiAssistantController {
      * @return 统一包装后的 {@link AiChatResponse}（含 Markdown 回复、富卡片、追问与站内直达链接）
      */
     @PostMapping("/chat")
-    public Result<AiChatResponse> chat(
-            @RequestBody AiChatRequest request,
-            @RequestHeader(value = "X-Visitor-Id", required = false) String visitorId
-    ) {
+    public Result<AiChatResponse> chat(@RequestBody AiChatRequest request, HttpServletRequest servletRequest) {
+        String visitorId = servletRequest.getHeader("X-Visitor-Id");
+        return Result.success(aiAssistantService.chat(request, sessionOwner(servletRequest, true), visitorId));
+    }
+
+    /**
+     * 兼容以匿名访客标识直接调用控制器重载的入口（非独立映射端点，保持既有调用方编译兼容）。
+     */
+    public Result<AiChatResponse> chat(AiChatRequest request, String visitorId) {
         return Result.success(aiAssistantService.chat(request, visitorId));
     }
 
@@ -76,18 +88,31 @@ public class AiAssistantController {
      * @return 异步推送事件流的 {@link SseEmitter}
      */
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter chatStream(
-            @RequestBody AiChatRequest request,
-            @RequestHeader(value = "X-Visitor-Id", required = false) String visitorId,
-            jakarta.servlet.http.HttpServletResponse response
-    ) {
+    public SseEmitter chatStream(@RequestBody AiChatRequest request,
+                                 HttpServletRequest servletRequest,
+                                 HttpServletResponse response) {
         try {
             response.setCharacterEncoding("UTF-8");
-            // 在 Servlet 线程捕获 ThreadLocal 中的当前登录用户，交由服务层在异步线程恢复并清理
+            // 在 Servlet 线程捕获 ThreadLocal 中的当前登录用户与访客会话归属，交由服务层在异步线程恢复并清理
+            User currentUser = UserContext.get();
+            String visitorId = servletRequest.getHeader("X-Visitor-Id");
+            return aiAssistantService.chatStream(request, currentUser,
+                    sessionOwner(servletRequest, true), visitorId);
+        } finally {
+            // 纵深防御：在返回 SseEmitter 交出 Servlet 线程前立即清理 UserContext，防止 Tomcat 异步线程交接期 ThreadLocal 残留
+            UserContext.clear();
+        }
+    }
+
+    /**
+     * 兼容以匿名访客标识直接调用控制器重载的入口（非独立映射端点）。
+     */
+    public SseEmitter chatStream(AiChatRequest request, String visitorId, HttpServletResponse response) {
+        try {
+            response.setCharacterEncoding("UTF-8");
             User currentUser = UserContext.get();
             return aiAssistantService.chatStream(request, currentUser, visitorId);
         } finally {
-            // 纵深防御：在返回 SseEmitter 交出 Servlet 线程前立即清理 UserContext，防止 Tomcat 异步线程交接期 ThreadLocal 残留
             UserContext.clear();
         }
     }
@@ -99,6 +124,7 @@ public class AiAssistantController {
      */
     @GetMapping("/config")
     public Result<AiConfigResponse> getConfig() {
+        requireAdmin();
         return Result.success(aiConfigService.getConfigView());
     }
 
@@ -110,6 +136,7 @@ public class AiAssistantController {
      */
     @PutMapping("/config")
     public Result<AiConfigResponse> updateConfig(@RequestBody AiConfigUpdateRequest request) {
+        requireAdmin();
         return Result.success(aiConfigService.updateConfig(request));
     }
 
@@ -120,6 +147,7 @@ public class AiAssistantController {
      */
     @PostMapping("/config/reset")
     public Result<AiConfigResponse> resetConfig() {
+        requireAdmin();
         return Result.success(aiConfigService.resetConfig());
     }
 
@@ -131,19 +159,49 @@ public class AiAssistantController {
      */
     @PostMapping("/config/test")
     public Result<AiConfigTestResponse> testConfig(@RequestBody(required = false) AiConfigUpdateRequest request) {
+        requireAdmin();
         return Result.success(aiConfigService.testConnection(request));
     }
 
     /**
-     * 清空指定会话的滑窗多轮对话记忆。
+     * 清空指定会话的滑窗多轮对话记忆（严格校验会话 Owner 归属，跨归属访问返回 403）。
      *
      * @param sessionId 会话唯一标识
      * @return 空成功响应
      */
     @DeleteMapping("/sessions/{sessionId}")
-    public Result<Void> clearSession(@PathVariable String sessionId) {
-        aiAssistantService.clearSession(sessionId);
+    public Result<Void> clearSession(@PathVariable String sessionId, HttpServletRequest request) {
+        aiAssistantService.clearSession(sessionId, sessionOwner(request, false));
         return Result.success();
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<Result<Void>> forbidden(ForbiddenException ex) {
+        // SSE 端点声明 produces=text/event-stream，拒绝时强制输出 JSON 错误体保持统一契约
+        return ResponseEntity.status(403).contentType(MediaType.APPLICATION_JSON)
+                .body(Result.error(403, ex.getMessage()));
+    }
+
+    private static void requireAdmin() {
+        User user = UserContext.get();
+        if (user == null || user.getId() == null) {
+            throw new UnauthorizedException("请先登录");
+        }
+        if (!Integer.valueOf(1).equals(user.getRole())) {
+            throw new ForbiddenException("仅管理员可管理 AI 配置");
+        }
+    }
+
+    private static Owner sessionOwner(HttpServletRequest request, boolean createGuestSession) {
+        Long userId = UserContext.getCurrentUserId();
+        if (userId != null) {
+            return new Owner(userId, null);
+        }
+        if (request.isRequestedSessionIdFromURL()) {
+            throw new ForbiddenException("无权访问此 AI 会话");
+        }
+        HttpSession guestSession = request.getSession(createGuestSession);
+        return guestSession != null ? new Owner(null, guestSession.getId()) : null;
     }
 
     /**

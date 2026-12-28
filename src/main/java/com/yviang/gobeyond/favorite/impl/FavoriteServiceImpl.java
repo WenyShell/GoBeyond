@@ -70,11 +70,14 @@ public class FavoriteServiceImpl implements FavoriteService {
             }
         }
 
-        // 装配有效线路实体并批量补全标签，消除 N+1
+        // 批量装配有效线路实体及标签，消除 selectById 与标签查询的 N+1
+        Map<Long, Tour> tourById = tourIds.isEmpty()
+                ? Collections.emptyMap()
+                : indexById(tourMapper.selectByIds(tourIds), Tour::getId);
         List<Tour> tours = new ArrayList<>();
         List<Long> validTourIds = new ArrayList<>();
         for (Long tid : tourIds) {
-            Tour tour = tourMapper.selectById(tid);
+            Tour tour = tourById.get(tid);
             if (tour != null && Integer.valueOf(1).equals(tour.getStatus())) {
                 tours.add(tour);
                 validTourIds.add(tid);
@@ -82,11 +85,14 @@ public class FavoriteServiceImpl implements FavoriteService {
         }
         attachTourTagsBatch(tours);
 
-        // 装配有效目的地实体并批量补全标签
+        // 批量装配有效目的地实体及标签
+        Map<Long, Destination> destById = destIds.isEmpty()
+                ? Collections.emptyMap()
+                : indexById(destinationMapper.selectByIds(destIds), Destination::getId);
         List<Destination> destinations = new ArrayList<>();
         List<Long> validDestIds = new ArrayList<>();
         for (Long did : destIds) {
-            Destination dest = destinationMapper.selectById(did);
+            Destination dest = destById.get(did);
             if (dest != null && Integer.valueOf(1).equals(dest.getStatus())) {
                 destinations.add(dest);
                 validDestIds.add(did);
@@ -178,10 +184,11 @@ public class FavoriteServiceImpl implements FavoriteService {
             throw new BadRequestException("单次最多同步 " + MAX_SYNC_BATCH_SIZE + " 条收藏");
         }
 
-        boolean anyInserted = false;
-        LocalDateTime now = LocalDateTime.now();
+        // 先按类型去重并批量校验目标存在性，避免在循环内逐条 selectById 造成 N+1
+        List<FavoriteSyncItem> candidates = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-
+        Set<Long> tourIds = new LinkedHashSet<>();
+        Set<Long> destIds = new LinkedHashSet<>();
         for (FavoriteSyncItem item : items) {
             if (item == null || item.getTargetType() == null || item.getTargetId() == null || item.getTargetId() <= 0) {
                 continue;
@@ -194,8 +201,26 @@ public class FavoriteServiceImpl implements FavoriteService {
             if (!seen.add(dedupKey)) {
                 continue;
             }
+            candidates.add(item);
+            if ("tour".equals(targetType)) {
+                tourIds.add(item.getTargetId());
+            } else {
+                destIds.add(item.getTargetId());
+            }
+        }
+
+        Set<Long> existingTourIds = findExistingTourIds(new ArrayList<>(tourIds));
+        Set<Long> existingDestIds = findExistingDestinationIds(new ArrayList<>(destIds));
+
+        boolean anyInserted = false;
+        LocalDateTime now = LocalDateTime.now();
+        for (FavoriteSyncItem item : candidates) {
+            String targetType = item.getTargetType().trim().toLowerCase(Locale.ROOT);
+            boolean exists = "tour".equals(targetType)
+                    ? existingTourIds.contains(item.getTargetId())
+                    : existingDestIds.contains(item.getTargetId());
             // 仅合并真实存在的在售线路或上架目的地，避免离线脏 ID 污染收藏表
-            if (!targetExists(targetType, item.getTargetId())) {
+            if (!exists) {
                 continue;
             }
 
@@ -235,6 +260,55 @@ public class FavoriteServiceImpl implements FavoriteService {
         log.setWeight(weight);
         log.setCreateTime(now);
         userBehaviorLogMapper.insert(log);
+    }
+
+    private Set<Long> findExistingTourIds(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return Collections.emptySet();
+        }
+        List<Tour> rows = tourMapper.selectByIds(ids);
+        Set<Long> existing = new HashSet<>();
+        if (rows != null) {
+            for (Tour tour : rows) {
+                if (tour != null && tour.getId() != null
+                        && (tour.getIsDeleted() == null || tour.getIsDeleted() == 0)) {
+                    existing.add(tour.getId());
+                }
+            }
+        }
+        return existing;
+    }
+
+    private Set<Long> findExistingDestinationIds(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return Collections.emptySet();
+        }
+        List<Destination> rows = destinationMapper.selectByIds(ids);
+        Set<Long> existing = new HashSet<>();
+        if (rows != null) {
+            for (Destination destination : rows) {
+                if (destination != null && destination.getId() != null
+                        && (destination.getIsDeleted() == null || destination.getIsDeleted() == 0)) {
+                    existing.add(destination.getId());
+                }
+            }
+        }
+        return existing;
+    }
+
+    private <T> Map<Long, T> indexById(List<T> rows, java.util.function.Function<T, Long> idExtractor) {
+        Map<Long, T> result = new HashMap<>();
+        if (rows != null) {
+            for (T row : rows) {
+                if (row != null) {
+                    Long id = idExtractor.apply(row);
+                    if (id != null) {
+                        result.put(id, row);
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     private void attachTourTagsBatch(List<Tour> tours) {
