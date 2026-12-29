@@ -6,6 +6,32 @@
 
 ![首页](docs/screenshots/01-home.png)
 
+## 项目核心亮点
+
+### 1. 旅游服务体验与多端精修
+- **完整用户旅程**：覆盖目的地浏览、按价格/主题筛选精选线路、在线收藏与多线路对比（对比栏与对比抽屉）、定制咨询提交、下单/模拟支付/取消，以及个人中心的消费与订单趋势统计（SVG 自绘图表）。
+- **收藏同步**：支持游客本地收藏，登录后通过 `/api/favorites/sync` 幂等合并至服务端，首页、目的地与线路详情页的收藏状态保持同步。
+- **多端响应式与无障碍细节**：针对桌面端（1440px / 1024px）与移动端（390px / 320px）逐页走查精修，修复窄屏个人中心订单卡片与统计区横向溢出（2×2 网格），移动端可点击控件高度统一不低于 44px；自定义 `MessageBox` 替代原生 `confirm`，支持 Esc 关闭后焦点回到触发元素，移动端确认框采用左取消、右主按钮布局。
+- **实景配图与版权溯源**：首页轮播与三亚、丽江、张家界、九寨沟、桂林、江南、大理、喀纳斯等目的地均采用实景图片，并在 [`src/main/resources/static/images/gobeyond/CREDITS.md`](src/main/resources/static/images/gobeyond/CREDITS.md) 中逐项标注作者、原始页面与 CC / CC0 许可。
+
+### 2. 多信号混合推荐引擎
+- **多路融合与可解释性**：由 `TourFeatureExtractor`、`ImplicitFeedbackProfiler`、`ItemCfEngine`、`HybridRecommender`、`DiversityReranker` 与 `ExplanationGenerator` 组成，融合内容特征、隐式行为画像与 ItemCF 协同过滤，经多样性重排后输出可解释推荐理由，支持显式偏好抽屉、换一组排除与相似灵感推荐。
+- **快照刷新与行为上报解耦**：`recordBehavior` 行为写入与全局 `EngineSnapshot` 重建解耦；缓存失效仅标记刷新请求并继续提供最近可用快照，高频失效请求自动合并，重建失败触发 30 秒冷却退避，避免行为上报拖慢主链路。
+
+### 3. 原生 Spring AI 智能旅行助理
+- **Tool Calling 结合真实库数据**：基于 Spring AI 2.0.4（兼容 OpenAI 协议）封装 `AiTravelTools`，直接查询数据库中的目的地、线路、订单与咨询记录，生成定制行程卡、按气候与天数分组的可勾选打包清单、线路对比卡及订单/咨询草稿。
+- **SSE 流式交互**：`POST /api/ai/chat/stream` 按 `status → delta → done` 实时推送工具进度与正文分片，前端使用 `markdown-it` + `DOMPurify` 过滤渲染，并支持浏览器 Web Speech API 中文语音输入。
+- **管理员模型配置与降级兜底**：管理员可在界面配置外部模型（默认 DeepSeek），配置持久化至 `ai_model_config` 表热生效，支持连通性测试与一键恢复默认；API Key 读取时脱敏不回显，通过 `AiEndpoint` 与 `AiProviderHttpClient` 校验服务端点（默认拦截回环与非法地址），并按用户/会话隔离记忆；未配置或外部调用失败时自动降级到本地规则引擎 `local-fallback`。
+
+### 4. 安全治理与性能优化
+- **认证与权限边界**：`AuthInterceptor` 统一校验 JWT 并区分匿名放行与严格鉴权接口，支持 `gobeyond.security.jwt.*` 双密钥轮换过渡；`/api/admin/` 与 AI 模型配置接口通过 `requireAdmin` 明确 401/403 边界，前端按管理员角色隔离配置入口；启动时拒绝空的 CORS 白名单配置。
+- **账号与验证码防护**：登录强制校验图形验证码，图形验证码、邮箱找回密码与接口限流均设有容量上限、尝试次数和冷却控制；前端区分登录 401 提示与会话过期跳转，429 限流时保留验证码输入。
+- **查询与加载性能**：消除目的地列表与收藏列表的 N+1 查询；后端为 `/images/**` 与 `/api/images/**` 设置 7 天公共 `Cache-Control`；前端开发代理（`vue.config.js`）复用 HTTP Keep-Alive 连接池并直连 `127.0.0.1:8082`，避免冷启动并发加载图片时的 IPv6/IPv4 竞态与超时。
+
+### 5. 工程化与质量保障
+- **前后端自动化测试**：后端包含 23 个 JUnit 5 + Mockito 测试类（127 项用例），覆盖鉴权边界、账号与验证码安全、AI 会话与端点防护、推荐引擎、离线评估及快照并发刷新；前端包含 8 个 `node:test` 测试文件（55 项用例），覆盖流式解析、推荐与恢复逻辑及视觉走查回归。
+- **清晰单仓与留档**：单仓统一管理后端源码、Vue 3 前端、幂等增量 SQL 迁移脚本、`CHANGELOG.md` 版本记录及桌面/移动端实景走查截图（`docs/screenshots/`）。
+
 ## 界面预览
 
 | 热门目的地 | 目的地详情（气候与出游热度） |
@@ -40,8 +66,8 @@
 - **语境追问与站内直达**：每轮回答后给出 2–3 条追问建议，并通过 `pageLink` 带筛选条件跳转到 `/tours?keyword=...`、`/destination/:id` 等页面。
 - **语音输入**：输入框麦克风按钮基于浏览器 Web Speech API，实时把中文语音转写到输入框，发送、清空或关闭抽屉时自动停止录音。
 - **会话记忆与清空**：同一会话保留上下文，支持一键清空。
-- **外部模型配置**：支持在页面上配置或切换模型（默认 DeepSeek，兼容 OpenAI 协议），配置写入数据库 `ai_model_config` 热生效，可测试连通性和恢复默认；没有配置或调用失败时自动降级到本地规则引擎 `local-fallback`，保证功能可用。
-- **登录态安全**：流式接口对匿名用户放行，携带有效 Bearer Token 时在异步线程中恢复用户上下文，工具确认下单 / 提交咨询等写操作会校验登录态。
+- **外部模型配置**：管理员可在页面上配置或切换模型（默认 DeepSeek，兼容 OpenAI 协议），配置写入数据库 `ai_model_config` 热生效，支持连通性测试与恢复默认，读取时 API Key 脱敏不回显；`AiEndpoint` 与 `AiProviderHttpClient` 统一校验模型地址（默认拦截回环与非法地址）；未配置或调用失败时自动降级到本地规则引擎 `local-fallback`。
+- **登录态与会话隔离**：流式接口对匿名用户放行，携带有效 Bearer Token 时在异步线程中恢复用户上下文，会话记忆按用户/Servlet 会话归属隔离，工具确认下单 / 提交咨询等写操作会校验登录态。
 
 ### SSE 事件契约
 
@@ -68,7 +94,7 @@
 | 后端 | Java 17、Spring Boot 4.0.2、Spring AI 2.0.4（OpenAI 兼容协议）、MyBatis、PageHelper、MySQL 8、JJWT 0.12、Spring Mail、Lombok |
 | 前端 | Vue 3、Vue Router 4、Axios、markdown-it、DOMPurify、toastify-js、Vue CLI 5 |
 | 构建 | Maven、npm |
-| 测试 | JUnit 5 + Mockito（后端 34 项）、Node 内置 `node:test`（前端 22 项） |
+| 测试 | JUnit 5 + Mockito（后端 23 个测试类、127 项用例）、Node 内置 `node:test`（前端 8 个测试文件、55 项用例） |
 
 ## 项目结构
 
@@ -76,19 +102,22 @@
 GoBeyond/
 ├── src/                          # 后端源码（Spring Boot）
 │   ├── main/java/com/yviang/gobeyond/
-│   │   ├── ai/                   # 智能助理：AiAssistantService、AiTravelTools、动态模型工厂、会话记忆
+│   │   ├── ai/                   # 智能助理：AiAssistantService、AiTravelTools、动态模型工厂、端点防护、会话隔离
+│   │   ├── recommend/            # 混合推荐引擎：特征提取、隐式画像、ItemCF、多样性重排、快照刷新
+│   │   ├── favorite/             # 收藏服务与离线同步接口
 │   │   ├── controller/           # REST 接口
 │   │   ├── service/              # 业务层
 │   │   ├── mapper/               # MyBatis Mapper
-│   │   ├── interceptor/          # JWT 鉴权拦截器
-│   │   └── config/               # Web、跨域、静态资源配置
+│   │   ├── interceptor/          # JWT 鉴权与管理员边界拦截器
+│   │   └── config/               # Web、跨域、静态资源缓存配置
 │   └── main/resources/
 │       ├── application.yml       # 公共配置（敏感信息走环境变量）
 │       ├── mapper/               # MyBatis XML
-│       └── static/               # 站点图片等静态资源
+│       └── static/               # 站点实景图片与版权声明（images/gobeyond/CREDITS.md）
 ├── src/test/                     # 后端单元测试
-├── database/                     # 初始化脚本与增量迁移 SQL
-├── docs/screenshots/             # README 截图
+├── database/                     # 初始化脚本与幂等增量迁移 SQL
+├── docs/screenshots/             # README 截图与多端走查留档（walkthrough-fixes/）
+├── CHANGELOG.md                  # 版本更新日志
 ├── frontend/                     # 前端源码（Vue 3），详见 frontend/README.md
 │   ├── src/
 │   │   ├── components/AiAssistant.vue   # 旅行助理抽屉
@@ -174,6 +203,8 @@ npm run serve -- --port 8081
 | 行程 | `GET /api/itineraries/tour/{tourId}` |
 | 订单 | `POST /api/orders`、`GET /api/orders/mine`、`GET /api/orders/{id}`、`POST /api/orders/{id}/pay`、`POST /api/orders/{id}/cancel` |
 | 咨询 | `POST /api/inquiries`、`GET /api/inquiries/mine`、`GET /api/inquiries/{id}` |
+| 个性化推荐 | `GET /api/recommendations/personalized`、`GET /api/recommendations/similar/{tourId}`、`GET /api/recommendations/similar-destinations/{destinationId}`、`POST /api/recommendations/events`、`GET/PUT /api/recommendations/preferences` |
+| 收藏 | `GET /api/favorites`、`POST /api/favorites/toggle`、`POST /api/favorites/sync` |
 | 标签 / 轮播 | `GET /api/tags`、`GET /api/tags/destinations`、`GET /api/tags/tours`、`GET /api/banners` |
 
 ## 测试
