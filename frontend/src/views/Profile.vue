@@ -1828,31 +1828,113 @@ onUnmounted(() => {
   .detail-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .profile-page { padding: 20px 0 56px; }
+  .profile-page { padding: 12px 0 48px; }
+  .profile-page > .container {
+    display: flex;
+    flex-direction: column;
+  }
   .stats-overview {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+    order: 1;
+  }
+  .profile-layout {
+    gap: 12px;
+    order: 2;
+  }
+  .trend-overview {
+    margin-top: 12px;
+    margin-bottom: 0;
+    order: 3;
+  }
+  .trend-empty-card {
+    padding: 14px 16px;
     gap: 10px;
-    margin-bottom: 16px;
   }
   .stat-card {
-    gap: 10px;
-    padding: 12px;
+    gap: 8px;
+    padding: 10px 12px;
   }
   .stat-icon {
-    width: 38px;
-    height: 38px;
+    width: 34px;
+    height: 34px;
   }
   .stat-value {
-    font-size: 1.15rem;
+    font-size: 1.08rem;
   }
   .stat-label {
+    font-size: 0.74rem;
+  }
+  .profile-sidebar {
+    padding: 12px;
+  }
+  .user-card {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 10px;
+    align-items: center;
+    text-align: left;
+    padding-bottom: 10px;
+  }
+  .avatar-wrapper {
+    grid-row: 1 / 3;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+  .avatar-placeholder {
+    font-size: 1.15rem;
+  }
+  .display-name {
+    font-size: 0.96rem;
+    margin-bottom: 1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .display-sub {
     font-size: 0.76rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sidebar-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding-top: 10px;
+  }
+  .nav-btn {
+    padding: 8px 10px;
+    gap: 6px;
+    font-size: 0.84rem;
+    border-radius: 10px;
+    min-width: 0;
+  }
+  .nav-btn span:not(.nav-badge) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .panel-card {
-    padding: 16px 14px;
+    padding: 14px 12px;
   }
   .panel-head {
     flex-wrap: wrap;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+  }
+  .panel-head h2 {
+    font-size: 1.15rem;
+  }
+  .status-pills {
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .pill-btn {
+    padding: 6px 12px;
   }
   .order-header {
     padding: 10px 12px;

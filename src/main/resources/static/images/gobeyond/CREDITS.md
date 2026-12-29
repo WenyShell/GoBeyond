@@ -27,10 +27,10 @@
 - 原始页面: https://commons.wikimedia.org/wiki/File:%E5%96%80%E7%BA%B3%E6%96%AF%E6%99%AF%E5%8C%BA%E6%9C%88%E4%BA%AE%E6%B9%BE.jpg
 
 ## banner-sanya.jpg
-- 来源: Reused existing repository asset banner-sanya.jpg (aerial tropical bay with boats)
-- 作者: existing project asset
-- 许可: project asset
-- 原始页面: repository: src/main/resources/static/images/gobeyond/banner-sanya.jpg
+- 来源: File:三亚太阳湾公路旁海滩 20260115.jpg
+- 作者: Steven Sun
+- 许可: CC BY-SA 4.0
+- 原始页面: https://commons.wikimedia.org/wiki/File:%E4%B8%89%E4%BA%9A%E5%A4%AA%E9%98%B3%E6%B9%BE%E5%85%AC%E8%B7%AF%E6%97%81%E6%B5%B7%E6%BB%A9_20260115.jpg
 
 ## dest-dali.jpg
 - 来源: File:202605 Views of Erhai from the Ecological Corridor 02.jpg
@@ -69,13 +69,19 @@
 - 原始页面: https://commons.wikimedia.org/wiki/File%3A1_lijiang_old_town_yulong_xueshan_2012.jpg
 
 ## dest-sanya.jpg
-- 来源: Reused existing repository asset banner-sanya.jpg (aerial tropical bay with boats)
-- 作者: existing project asset
-- 许可: project asset
-- 原始页面: repository: src/main/resources/static/images/gobeyond/banner-sanya.jpg
+- 来源: File:Sanya Bay - 01.jpg
+- 作者: Anna Frodesiak
+- 许可: CC0
+- 原始页面: https://commons.wikimedia.org/wiki/File:Sanya_Bay_-_01.jpg
 
 ## dest-zhangjiajie.jpg
 - 来源: File:Avatar World 38005-Zhangjiajie (49046812088).jpg
 - 作者: xiquinhosilva
 - 许可: CC BY 2.0
 - 原始页面: https://commons.wikimedia.org/wiki/File%3AAvatar_World_38005-Zhangjiajie_%2849046812088%29.jpg
+
+## tour-family-beach.jpg
+- 来源: File:Yalong bay - panoramio (18).jpg
+- 作者: Tanya Dedyukhina
+- 许可: CC BY 3.0
+- 原始页面: https://commons.wikimedia.org/wiki/File:Yalong_bay_-_panoramio_(18).jpg

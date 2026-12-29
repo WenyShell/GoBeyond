@@ -3,11 +3,13 @@
     <!-- 杂志感实景 Hero：左对齐克制大标题 + 完整摄影大片 + 底部利落搜索条 -->
     <section class="hero-section" aria-roledescription="carousel" aria-label="精选旅行主题">
       <div class="hero-track" :style="{ transform: `translateX(-${currentSlide * 100}%)` }">
-        <div v-for="item in carouselItems" :key="item.id" class="hero-slide">
+        <div v-for="(item, idx) in carouselItems" :key="item.image || item.id" class="hero-slide">
           <img
             :src="item.image"
             :alt="item.title"
             class="hero-bg-img"
+            decoding="async"
+            :fetchpriority="idx === currentSlide ? 'high' : 'auto'"
             @error="handleImageError"
           />
           <div class="hero-scrim"></div>
@@ -302,7 +304,7 @@ const defaultBanners = [
   }
 ]
 
-const carouselItems = ref([...defaultBanners])
+const carouselItems = ref([])
 const featuredDestinations = ref([])
 const featuredTours = ref([])
 const tagsList = ref([])
@@ -421,6 +423,8 @@ const fetchBanners = async () => {
       }))
       // 轮播数量变化后把索引收回到合法范围，避免停留在空白幻灯片。
       if (currentSlide.value >= carouselItems.value.length) currentSlide.value = 0
+    } else {
+      carouselItems.value = [...defaultBanners]
     }
   } catch {
     carouselItems.value = [...defaultBanners]
@@ -780,12 +784,31 @@ onUnmounted(() => {
 }
 
 .section-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 2px;
   color: #1b4332;
   font-size: 0.9rem;
   font-weight: 500;
-  padding-bottom: 2px;
-  border-bottom: 1px solid #1b4332;
+  text-decoration: underline;
+  text-decoration-color: #1b4332;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
   white-space: nowrap;
+  border-radius: 6px;
+  transition: color 0.2s, text-decoration-color 0.2s;
+}
+
+.section-more:hover,
+.section-more:focus-visible {
+  color: #2d6a4f;
+  text-decoration-color: #2d6a4f;
+}
+
+.section-more:focus-visible {
+  outline: 2px solid #1b4332;
+  outline-offset: 2px;
 }
 
 .recommendation-section { background: var(--bg-subtle); border-block: 1px solid var(--border-light); }

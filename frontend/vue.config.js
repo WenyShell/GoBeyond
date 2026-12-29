@@ -1,5 +1,17 @@
 const { defineConfig } = require('@vue/cli-service')
+const http = require('http')
 const path = require('path')
+
+// 复用 Keep-Alive 连接池并直指 IPv4 回环地址，避免冷启动并发代理 /images 与 /api 时因
+// localhost IPv6/IPv4 竞态或短连接耗尽导致的偶发超时与 0 字节响应。
+const backendProxyAgent = new http.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 10000,
+  maxSockets: 64,
+  maxFreeSockets: 16
+})
+
+const backendProxyTarget = process.env.VUE_APP_PROXY_TARGET || 'http://127.0.0.1:8082'
 
 module.exports = defineConfig({
   transpileDependencies: true,
@@ -18,13 +30,19 @@ module.exports = defineConfig({
     },
     proxy: {
       '/api': {
-        target: 'http://localhost:8082',
-        changeOrigin: true
+        target: backendProxyTarget,
+        changeOrigin: true,
+        agent: backendProxyAgent,
+        proxyTimeout: 30000,
+        timeout: 30000
         // 保持 /api 前缀，不做 pathRewrite
       },
       '/images': {
-        target: 'http://localhost:8082',
-        changeOrigin: true
+        target: backendProxyTarget,
+        changeOrigin: true,
+        agent: backendProxyAgent,
+        proxyTimeout: 30000,
+        timeout: 30000
         // 保持 /images 前缀，不做 pathRewrite
       }
     },

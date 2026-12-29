@@ -91,6 +91,7 @@ const MessageBoxComponent = {
     this.onKeydown = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        event.stopPropagation()
         this.cancel()
       }
     }
@@ -168,16 +169,38 @@ const MessageBoxComponent = {
   }
 }
 
+function captureReturnFocusTarget(options) {
+  if (options?.returnFocusTo && typeof options.returnFocusTo.focus === 'function') {
+    return options.returnFocusTo
+  }
+  if (typeof document === 'undefined') return null
+  const active = document.activeElement
+  if (!active || active === document.body || active === document.documentElement) return null
+  return typeof active.focus === 'function' ? active : null
+}
+
+function restoreReturnFocus(target) {
+  if (!target || typeof target.focus !== 'function') return
+  if (target.isConnected === false || target.disabled) return
+  try {
+    target.focus({ preventScroll: true })
+  } catch {
+    target.focus()
+  }
+}
+
 function mountMessageBox({ message, title, options, defaultType, showCancelButton, resolve, reject }) {
   if (typeof document === 'undefined') {
     reject?.(new Error('当前环境不支持确认框'))
     return
   }
+  const returnFocusTarget = captureReturnFocusTarget(options)
   const container = document.createElement('div')
   document.body.appendChild(container)
   const cleanup = () => {
     render(null, container)
     container.remove()
+    restoreReturnFocus(returnFocusTarget)
   }
   const done = (confirmed) => {
     cleanup()
@@ -226,8 +249,9 @@ export const MessageBox = {
 }
 
 // 添加全局样式
-const style = document.createElement('style')
-style.textContent = `
+if (typeof document !== 'undefined' && document.head) {
+  const style = document.createElement('style')
+  style.textContent = `
   .messagebox-overlay {
     position: fixed;
     inset: 0;
@@ -498,6 +522,7 @@ style.textContent = `
   color: #999;
 }
 `
-document.head.appendChild(style)
+  document.head.appendChild(style)
+}
 
 export default { Message, MessageBox }

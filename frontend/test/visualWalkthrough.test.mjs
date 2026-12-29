@@ -60,10 +60,39 @@ test('P1-02 目的地与横幅配图为语义匹配的横图，且保持原文�
     assert.ok(width > height, `${name} 应为横图: ${width}x${height}`)
   }
   const credits = await read('../../src/main/resources/static/images/gobeyond/CREDITS.md')
-  for (const name of [...destNames, ...bannerNames]) {
+  for (const name of [...destNames, ...bannerNames, 'tour-family-beach.jpg']) {
     assert.match(credits, new RegExp(name.replace('.', '\\.')))
   }
+  const tourBeach = await jpegSize('../../src/main/resources/static/images/gobeyond/tour-family-beach.jpg')
+  assert.ok(tourBeach.width >= 1200 && tourBeach.height >= 800 && tourBeach.width > tourBeach.height, `tour-family-beach.jpg 尺寸异常: ${tourBeach.width}x${tourBeach.height}`)
+  assert.doesNotMatch(credits, /existing project asset|project asset/i)
   assert.match(credits, /CC BY|CC0|CC BY-SA/)
+})
+
+test('复审返修: 首页查看全部按钮触控高度 >= 44px 且冷启动不提前挂载废弃默认轮播图', async () => {
+  const home = await read('../src/views/Home.vue')
+  assert.match(home, /\.section-more \{[\s\S]*?display: inline-flex;[\s\S]*?min-height: 44px;/)
+  assert.match(home, /const carouselItems = ref\(\[\]\)/)
+  const vueConfig = await read('../vue.config.js')
+  assert.match(vueConfig, /keepAlive:\s*true/)
+  assert.match(vueConfig, /127\.0\.0\.1:8082/)
+})
+
+test('复审返修: 确认框按 Esc 或点击关闭后恢复焦点到原触发元素', async () => {
+  const message = await read('../src/utils/message.js')
+  assert.match(message, /function captureReturnFocusTarget/)
+  assert.match(message, /function restoreReturnFocus/)
+  assert.match(message, /const returnFocusTarget = captureReturnFocusTarget\(options\)/)
+  assert.match(message, /restoreReturnFocus\(returnFocusTarget\)/)
+})
+
+test('复审返修: 移动端 390px 个人中心压缩侧栏并将订单面板提至趋势图之前', async () => {
+  const profile = await read('../src/views/Profile.vue')
+  const mobile = profile.slice(profile.indexOf('@media (max-width: 680px)'))
+  assert.match(mobile, /\.profile-page > \.container \{[\s\S]*?display: flex;[\s\S]*?flex-direction: column;/)
+  assert.match(mobile, /\.profile-layout \{[\s\S]*?order: 2;/)
+  assert.match(mobile, /\.trend-overview \{[\s\S]*?order: 3;/)
+  assert.match(mobile, /\.sidebar-nav \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/)
 })
 
 test('P1-02 详情 Hero 调整取景并保留移动端主体', async () => {
